@@ -84,6 +84,8 @@ function pageHtml({
   }).replace(/</g, '\\u003c')
 
   return `<!doctype html><html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700;800;900&display=swap">
 <style>html,body{margin:0;background:#000}canvas{display:block}</style></head>
 <body><canvas id="c" width="${W}" height="${H}"></canvas>
 <script>
@@ -94,7 +96,8 @@ function emojiFor(v){var s=String(v||'');var R=[[/money|rich|earn|business|start
 function est(text){var w=String(text||'').trim().split(/\\s+/).filter(Boolean).length;return Math.max(1.2,(w/150)*60/Math.max(0.5,CFG.rate));}
 function chunks(text,size){size=size||4;var ws=String(text||'').trim().split(/\\s+/).filter(Boolean);if(!ws.length)return [text];var n=Math.max(1,Math.ceil(ws.length/size));var per=Math.ceil(ws.length/n);var out=[];for(var i=0;i<ws.length;i+=per)out.push(ws.slice(i,i+per).join(' '));return out;}
 function wrap(ctx,text,maxW){var words=String(text).split(/\\s+/).filter(Boolean);var lines=[];var line='';for(var i=0;i<words.length;i++){var t=line?line+' '+words[i]:words[i];if(ctx.measureText(t).width>maxW&&line){lines.push(line);line=words[i];}else line=t;}if(line)lines.push(line);return lines;}
-function rr(ctx,x,y,w,h,r){if(r<=0){ctx.beginPath();ctx.rect(x,y,w,h);ctx.closePath();return;}ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function rrPath(ctx,x,y,w,h,r){if(r<=0){ctx.rect(x,y,w,h);return;}ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function rr(ctx,x,y,w,h,r){ctx.beginPath();rrPath(ctx,x,y,w,h,r);}
 function easeOut(t){return 1-Math.pow(1-Math.min(1,Math.max(0,t)),3);}
 function easeInOut(t){t=Math.min(1,Math.max(0,t));return t<0.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;}
 function isDarkColor(hex){
@@ -370,6 +373,101 @@ function drawTitleCard(active, isOutro, local, theme, isLand){
   ctx.restore();
 }
 
+function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
+  var vt = String(active.visualType || '').toLowerCase();
+  var accent = active.accentColor || theme.accent;
+  var fg = theme.fg;
+  ctx.save();
+  ctx.fillStyle = vt === 'terminal' ? '#111116' : (theme.surface || '#ffffff');
+  ctx.strokeStyle = fg;
+  ctx.lineWidth = 2;
+  rr(ctx, x, y, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  if (vt === 'terminal') {
+    var cmds = Array.isArray(active.commands) && active.commands.length ? active.commands : [active.text || 'npm run video'];
+    var totalChars = cmds.reduce(function(n, c){ return n + String(c).length; }, 0);
+    var shownChars = Math.floor(Math.min(1, local / Math.max(1.2, dur * 0.72)) * totalChars);
+    ctx.font = '600 18px "JetBrains Mono", Consolas, monospace';
+    ctx.textAlign = 'left';
+    var cy = y + 48;
+    var acc = 0;
+    for (var i = 0; i < cmds.length; i++) {
+      var line = String(cmds[i]);
+      var take = Math.max(0, Math.min(line.length, shownChars - acc));
+      acc += line.length;
+      ctx.fillStyle = accent;
+      ctx.fillText('$', x + 28, cy);
+      ctx.fillStyle = '#f4f4f5';
+      ctx.fillText(line.slice(0, take) + (take < line.length && take > 0 ? '_' : ''), x + 52, cy);
+      cy += 36;
+    }
+  } else if (vt === 'diagram') {
+    var nodes = Array.isArray(active.nodes) && active.nodes.length ? active.nodes.slice(0, 4) : ['Client', 'API', 'Vector DB', 'LLM'];
+    var pad = 28;
+    var gap = 26;
+    var nw = (w - pad * 2 - gap * (nodes.length - 1)) / nodes.length;
+    var nh = 88;
+    var ny = y + (h - nh) / 2;
+    for (var ni = 0; ni < nodes.length; ni++) {
+      var appear = easeOut(Math.min(1, Math.max(0, (local - ni * 0.35) * 2.5)));
+      if (appear <= 0.02) continue;
+      var nx = x + pad + ni * (nw + gap);
+      ctx.save();
+      ctx.globalAlpha = appear;
+      ctx.fillStyle = ni === nodes.length - 1 ? accent : (theme.bg || '#f9fafb');
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 2;
+      rr(ctx, nx, ny + (1 - appear) * 14, nw, nh, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = ni === nodes.length - 1 ? '#ffffff' : fg;
+      ctx.font = '700 17px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(nodes[ni]), nx + nw / 2, ny + nh / 2 + 6 + (1 - appear) * 14);
+      if (ni < nodes.length - 1) {
+        ctx.fillStyle = accent;
+        ctx.font = '900 22px system-ui, sans-serif';
+        ctx.fillText('→', nx + nw + gap / 2, ny + nh / 2 + 7);
+      }
+      ctx.restore();
+    }
+  } else if (vt === 'stat') {
+    var st = active.stat || { value: 94, suffix: '%', label: active.headline || 'Verified Output' };
+    var p = easeOut(Math.min(1, local / Math.max(0.8, dur * 0.55)));
+    var val = Math.round((Number(st.value) || 0) * p);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = accent;
+    ctx.font = '900 84px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(String(st.prefix || '') + val + String(st.suffix || ''), x + w / 2, y + h / 2 + 12);
+    ctx.fillStyle = theme.muted || fg;
+    ctx.font = '700 22px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(String(st.label || ''), x + w / 2, y + h / 2 + 58);
+  } else if (vt === 'compare') {
+    var split = easeInOut(Math.min(1, local / Math.max(1.0, dur * 0.65)));
+    var divX = x + w * (0.25 + 0.5 * split);
+    ctx.save();
+    rr(ctx, x, y, w, h, 8);
+    ctx.clip();
+    ctx.fillStyle = '#e4e4e7';
+    ctx.fillRect(x, y, divX - x, h);
+    ctx.fillStyle = accent;
+    ctx.fillRect(divX, y, x + w - divX, h);
+    ctx.fillStyle = '#111111';
+    ctx.font = '800 22px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(active.beforeLabel || 'BEFORE'), x + 28, y + h / 2 + 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'right';
+    ctx.fillText(String(active.afterLabel || 'AFTER'), x + w - 28, y + h / 2 + 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(divX - 2, y, 4, h);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   var accent = active.accentColor || theme.accent;
   var fg = theme.fg;
@@ -412,37 +510,40 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   var vidX = videoOnLeft ? marginX - slidePx : (CFG.W - marginX - vidW + slidePx);
   var copyX = videoOnLeft ? (CFG.W - marginX - copyW + slidePx * 0.6) : (marginX - slidePx * 0.6);
 
-  // Subtle Bauhaus offset shadow + solid 2px border around live screen
   ctx.save();
   ctx.globalAlpha = enter;
-  ctx.fillStyle = fg;
-  rr(ctx, vidX + 8, vidY + 8, vidW, vidH, 6);
-  ctx.fill();
+  if (active.visualType) {
+    drawRichVisualCard(active, local, dur, theme, vidX, vidY, vidW, vidH);
+  } else {
+    ctx.fillStyle = fg;
+    rr(ctx, vidX + 8, vidY + 8, vidW, vidH, 6);
+    ctx.fill();
 
-  ctx.save();
-  rr(ctx, vidX, vidY, vidW, vidH, 6);
-  ctx.clip();
-  ctx.fillStyle = theme.surface || '#ffffff';
-  ctx.fillRect(vidX, vidY, vidW, vidH);
+    ctx.save();
+    rr(ctx, vidX, vidY, vidW, vidH, 6);
+    ctx.clip();
+    ctx.fillStyle = theme.surface || '#ffffff';
+    ctx.fillRect(vidX, vidY, vidW, vidH);
 
-  var screenElapsed = Math.max(0, elapsed - (sceneOffsets[1] || 0));
-  var cam = computeCameraAndCursor(screenElapsed);
-  var vw = vidW * cam.zoom, vh = vidH * cam.zoom;
-  var ox = Math.max(vidW - vw, Math.min(0, vidW * 0.5 - vw * cam.fx));
-  var oy = Math.max(vidH - vh, Math.min(0, vidH * 0.5 - vh * cam.fy));
-  if (screenVid.readyState >= 2) {
-    ctx.drawImage(screenVid, vidX + ox, vidY + oy, vw, vh);
+    var screenElapsed = Math.max(0, elapsed - (sceneOffsets[1] || 0));
+    var cam = computeCameraAndCursor(screenElapsed);
+    var vw = vidW * cam.zoom, vh = vidH * cam.zoom;
+    var ox = Math.max(vidW - vw, Math.min(0, vidW * 0.5 - vw * cam.fx));
+    var oy = Math.max(vidH - vh, Math.min(0, vidH * 0.5 - vh * cam.fy));
+    if (screenVid.readyState >= 2) {
+      ctx.drawImage(screenVid, vidX + ox, vidY + oy, vw, vh);
+    }
+    drawSpotlight(vidX, vidY, vidW, vidH, ox, oy, vw, vh, cam.spot, accent);
+    if (cam.hasEvents) {
+      drawCursor(vidX + ox + vw * cam.curX, vidY + oy + vh * cam.curY, cam.clickProg, accent);
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 2.5;
+    rr(ctx, vidX, vidY, vidW, vidH, 6);
+    ctx.stroke();
   }
-  drawSpotlight(vidX, vidY, vidW, vidH, ox, oy, vw, vh, cam.spot, accent);
-  if (cam.hasEvents) {
-    drawCursor(vidX + ox + vw * cam.curX, vidY + oy + vh * cam.curY, cam.clickProg, accent);
-  }
-  ctx.restore();
-
-  ctx.strokeStyle = fg;
-  ctx.lineWidth = 2.5;
-  rr(ctx, vidX, vidY, vidW, vidH, 6);
-  ctx.stroke();
 
   // Right/Left Kinetic Editorial Copy Column
   var cy = vidY + 18;
@@ -662,6 +763,20 @@ function drawAt(elapsed){
     ? themeById(active.themeId)
     : (CFG.activeTheme || themeById(active.themeId));
   var isLand = CFG.W > CFG.H;
+  if (active.visualType) {
+    drawBackdrop(theme);
+    var cardW = isLand ? CFG.W * 0.78 : CFG.W * 0.88;
+    var cardH = isLand ? CFG.H * 0.56 : CFG.H * 0.42;
+    drawRichVisualCard(active, local, dur, theme, (CFG.W - cardW) / 2, (CFG.H - cardH) / 2 - 20, cardW, cardH);
+    var chV = chunks(active.text, isLand ? 5 : 4);
+    var perV = dur / Math.max(1, chV.length);
+    var idxV = Math.min(chV.length - 1, Math.floor(local / perV));
+    var chunkTextV = String(chV[idxV] || '');
+    var cWordsV = chunkTextV.split(/\\s+/).filter(Boolean);
+    var wIdxV = Math.min(cWordsV.length - 1, Math.floor(((local - idxV * perV) / Math.max(0.05, perV)) * cWordsV.length));
+    drawCaption(chunkTextV, wIdxV, theme, isLand);
+    return;
+  }
   drawBackdrop(theme);
 
   var img = IMAGES.get(active.id);
