@@ -277,6 +277,21 @@ function srtTime(sec) {
   return `${p(Math.floor(sec / 3600))}:${p(Math.floor(sec / 60) % 60)}:${p(Math.floor(sec) % 60)},${p(Math.round((sec % 1) * 1000), 3)}`
 }
 
+export function resolveQuality(q) {
+  return String(q || '').toLowerCase().trim() === '1080p' ? '1080p' : '720p'
+}
+
+export function buildChapters(scenes, rate = 1, durations = []) {
+  let offset = 0
+  return scenes.map((s, i) => {
+    const m = String(Math.floor(offset / 60)).padStart(2, '0')
+    const sec = String(Math.floor(offset % 60)).padStart(2, '0')
+    const label = String(s.headline || s.eyebrow || s.role || `Scene ${i + 1}`).replace(/\s+/g, ' ').trim()
+    offset += durations[i] || estimateSeconds(s.text, rate)
+    return `${m}:${sec} ${label}`
+  }).join('\n')
+}
+
 export function buildSrt(scenes, rate = 1, durations = []) {
   let offset = 0
   const lines = []

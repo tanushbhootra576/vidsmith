@@ -5,8 +5,8 @@ import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { THEMES, themeById } from './brain.js'
 
-function sizeFor(format) {
-  if (format === '16:9') return [1280, 720]
+function sizeFor(format, quality = '720p') {
+  if (format === '16:9') return quality === '1080p' ? [1920, 1080] : [1280, 720]
   if (format === '1:1') return [1080, 1080]
   return [1080, 1920]
 }
@@ -54,15 +54,18 @@ function pageHtml({
   emojis = false,
   music = 'off',
   layout = 'default',
+  quality = '720p',
+  fps = 30,
   screenStartOffset = 0,
 }) {
-  const [W, H] = sizeFor(format)
+  const [W, H] = sizeFor(format, quality)
   const resolvedTheme = themeById(theme, customTheme)
   const payload = JSON.stringify({
     scenes,
     W,
     H,
     rate,
+    fps: fps === 60 ? 60 : 30,
     themes: THEMES,
     activeTheme: resolvedTheme,
     events,
@@ -735,7 +738,7 @@ function addSoundDesign(actx, dest, startWhen, totalSec, introEndSec){
 
 window.__start = async function(){
   await preloadMedia();
-  var tracks = canvas.captureStream(30).getVideoTracks();
+  var tracks = canvas.captureStream(CFG.fps || 30).getVideoTracks();
   if (CFG.clips && CFG.clips.length){
     try{
       var actx = new (window.AudioContext || window.webkitAudioContext)();
@@ -818,7 +821,7 @@ export async function renderVideo({
   screenVideoPath = '', idea = '', appUrl = '', captionStyle = 'clean',
   theme = 'editorial-light', customTheme = null, background = 'solid',
   frame = 'clean', badge = false, emojis = false, music = 'off', layout = 'default',
-  screenStartOffset = 0,
+  quality = '720p', fps = 30, screenStartOffset = 0,
   outVideo, outPreview, onProgress,
 }) {
   const srv = screenVideoPath ? await serveFile(screenVideoPath) : null
@@ -830,7 +833,7 @@ export async function renderVideo({
       scenes, format, rate, clips, events,
       screenVideoUrl: srv ? srv.url : '',
       idea, appUrl, captionStyle,
-      theme, customTheme, background, frame, badge, emojis, music, layout, screenStartOffset,
+      theme, customTheme, background, frame, badge, emojis, music, layout, quality, fps, screenStartOffset,
     }), { waitUntil: 'load' })
     await page.waitForTimeout(400)
     await page.evaluate(() => window.__preload()).catch(() => {})

@@ -10,8 +10,8 @@ import { mkdir, readFile, writeFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  VOICES, buildHooks, buildSrt, estimateSeconds, fixScript, generatePlan,
-  generateScript, normalizeAccent, normalizeFormat, normalizeGender, resolveVoice, scoreScript, slugify, socialCaption,
+  VOICES, buildChapters, buildHooks, buildSrt, estimateSeconds, fixScript, generatePlan,
+  generateScript, normalizeAccent, normalizeFormat, normalizeGender, resolveQuality, resolveVoice, scoreScript, slugify, socialCaption,
 } from './brain.js'
 import { captureApp } from './capture.js'
 import { editVideo, hasFfmpeg } from './edit.js'
@@ -158,6 +158,8 @@ async function buildOutputs(spec, outDir) {
     mode,
   }
   const format = normalizeFormat(spec.format)
+  const quality = resolveQuality(spec.quality)
+  const fps = Number(spec.fps) === 60 ? 60 : 30
   const defaultLayout = (mode === 'launch' || mode === 'hackathon') && format === '16:9' && spec.url ? 'split' : 'default'
   const layout = spec.layout || defaultLayout
   const defaultFrame = mode === 'tutorial' ? 'none' : 'clean'
@@ -270,7 +272,8 @@ async function buildOutputs(spec, outDir) {
   const checklist = brief.isDemo
     ? `- [ ] Verify audio + screen clicks align\n- [ ] Add link to live repo/app in description\n- [ ] Reply to early comments & feedback\n- [ ] Viral score at export: ${score.overall}/100`
     : `- [ ] Watch for the loop (last line to first line)\n- [ ] Pin a comment: "Part 2 tomorrow. Follow so you don't miss it."\n- [ ] Reply to first comments within 15 minutes\n- [ ] Viral score at export: ${score.overall}/100`
-  await writeFile(join(outDir, 'POSTING.md'), `# Post this video\n\n## Caption\n${social.caption}\n\n## Checklist\n${checklist}\n`)
+  const chapters = buildChapters(scenes, rate, voiceDurations)
+  await writeFile(join(outDir, 'POSTING.md'), `# Post this video\n\n## Caption\n${social.caption}\n\n## Chapters\n\`\`\`\n${chapters}\n\`\`\`\n\n## Checklist\n${checklist}\n`)
 
   const outWebm = join(outDir, 'video.webm')
   const outMp4 = join(outDir, 'video.mp4')
@@ -292,6 +295,7 @@ async function buildOutputs(spec, outDir) {
       steps: spec.steps || [],
       sceneDurations: captureDurations,
       format,
+      quality,
       durationSec: Math.max(8, score.estSeconds),
       outVideo: rawCapture,
     })
@@ -320,6 +324,8 @@ async function buildOutputs(spec, outDir) {
     emojis,
     music,
     layout,
+    quality,
+    fps,
     screenStartOffset,
     outVideo: outWebm,
     outPreview,
@@ -410,6 +416,8 @@ async function main() {
       frame: flags.frame || (demoMode === 'tutorial' ? 'none' : 'clean'),
       background: flags.background || flags.bg || 'solid',
       layout: flags.layout || ((demoMode === 'launch' || demoMode === 'hackathon') ? 'split' : 'default'),
+      quality: flags.quality || '720p',
+      fps: Number(flags.fps) || 30,
       tone: flags.tone || 'energetic and friendly',
       goal: flags.goal || 'Get more followers',
       captionStyle: flags.captionStyle || flags.captions || 'clean',

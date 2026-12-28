@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
-  buildSrt, fixScript, generateScript, normalizeFormat, resolveVoice, scoreScript, slugify,
+  buildChapters, buildSrt, fixScript, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify,
 } from '../brain.js'
 import { mp3Duration, normalizeSpokenText, wavDuration } from '../voice.js'
 import { evaluateOutput } from '../eval.js'
@@ -105,6 +105,16 @@ test('parseArgs handles boolean flags, values, and positional args', () => {
   assert.equal(res.flags.mode, 'hackathon')
   assert.equal(res.flags.layout, 'split')
   assert.equal(res.flags.out, 'out-dir')
+})
+
+test('resolveQuality and buildChapters format 1080p and YouTube timestamps', () => {
+  assert.equal(resolveQuality('1080p'), '1080p')
+  assert.equal(resolveQuality('anything'), '720p')
+  const chapters = buildChapters([
+    { role: 'Hook', headline: 'Intro', text: 'One two' },
+    { role: 'Point', headline: 'Live Demo', text: 'Three four' },
+  ], 1, [4.0, 8.0])
+  assert.equal(chapters, '00:00 Intro\n00:04 Live Demo')
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {

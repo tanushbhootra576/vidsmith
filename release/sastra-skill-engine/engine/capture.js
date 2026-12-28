@@ -8,10 +8,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchBrowser } from './render.js'
 
-function captureSize(format) {
-  if (format === '16:9') return { width: 1280, height: 720 }
-  if (format === '1:1') return { width: 720, height: 720 }
-  return { width: 720, height: 1280 }
+function captureSize(format, quality = '720p') {
+  const hd = quality === '1080p'
+  if (format === '16:9') return hd ? { width: 1920, height: 1080 } : { width: 1280, height: 720 }
+  if (format === '1:1') return hd ? { width: 1080, height: 1080 } : { width: 720, height: 720 }
+  return hd ? { width: 1080, height: 1920 } : { width: 720, height: 1280 }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -155,7 +156,7 @@ async function autoShowcase(page, durationSec) {
 /**
  * Record a live web app session to `outVideo` (.webm) and return cursor/zoom `events`.
  */
-export async function captureApp({ url, cmd, steps = [], sceneDurations = [], format = '16:9', durationSec = 20, outVideo, outPreview }) {
+export async function captureApp({ url, cmd, steps = [], sceneDurations = [], format = '16:9', quality = '720p', durationSec = 20, outVideo, outPreview }) {
   let server = null
   const tmpDir = await mkdtemp(join(tmpdir(), 'sastra-cap-'))
   const events = []
@@ -165,7 +166,7 @@ export async function captureApp({ url, cmd, steps = [], sceneDurations = [], fo
       await waitForUrl(url)
     }
 
-    const size = captureSize(format)
+    const size = captureSize(format, quality)
     const browser = await launchBrowser()
     let rawWebm = null
     let startOffsetSec = 0
