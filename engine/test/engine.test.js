@@ -7,6 +7,7 @@ import {
 } from '../brain.js'
 import { mp3Duration, normalizeSpokenText, wavDuration } from '../voice.js'
 import { evaluateOutput } from '../eval.js'
+import { parseArgs } from '../cli.js'
 
 test('resolveVoice selects Indian, US, and UK male/female voices', () => {
   const inMale = resolveVoice('auto', { accent: 'in', gender: 'male' })
@@ -92,4 +93,14 @@ test('evaluateOutput fails cleanly when output directory is missing', async () =
   assert.equal(res.passed, false)
   assert.equal(res.checks[0].name, 'project.json')
   assert.equal(res.checks[0].status, 'FAIL')
+})
+
+test('parseArgs handles boolean flags, values, and positional args', () => {
+  const res = parseArgs(['--yes', 'spec.json', '--mode', 'hackathon', '--layout', 'split', '--badge', '--out', 'out-dir'])
+  assert.equal(res.positional, 'spec.json')
+  assert.equal(res.flags.yes, 'true')
+  assert.equal(res.flags.badge, 'true')
+  assert.equal(res.flags.mode, 'hackathon')
+  assert.equal(res.flags.layout, 'split')
+  assert.equal(res.flags.out, 'out-dir')
 })

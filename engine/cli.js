@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline/promises'
 import { stdin as input, stdout as output } from 'node:process'
 import { mkdir, readFile, writeFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   VOICES, buildHooks, buildSrt, estimateSeconds, fixScript, generatePlan,
   generateScript, normalizeAccent, normalizeFormat, normalizeGender, resolveVoice, scoreScript, slugify, socialCaption,
@@ -18,9 +19,11 @@ import { evaluateOutput } from './eval.js'
 import { renderVideo } from './render.js'
 import { generateClips } from './voice.js'
 
-const rl = createInterface({ input, output })
+let rl = null
+const getRl = () => (rl ||= createInterface({ input, output }))
+const closeRl = () => { if (rl) { closeRl(); rl = null } }
 const ask = async (q, def) => {
-  const a = (await rl.question(def ? `${q} [${def}]: ` : `${q}: `)).trim()
+  const a = (await getRl().question(def ? `${q} [${def}]: ` : `${q}: `)).trim()
   return a || def || ''
 }
 const pick = async (q, options, defIndex = 0) => {
@@ -35,7 +38,7 @@ const pick = async (q, options, defIndex = 0) => {
 
 const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4'])
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const flags = {}
   const positionals = []
   for (let i = 0; i < argv.length; i++) {
@@ -364,13 +367,13 @@ async function main() {
   if (cmd === 'voices') {
     console.log('🎙️  Sastra voices (Indian, US, UK — Male & Female)\n')
     VOICES.forEach((v) => console.log(`  ${v.id.padEnd(8)} ${v.name.padEnd(8)} ${v.gender.padEnd(7)} ${v.accentLabel.padEnd(15)} ${v.edgeVoice.padEnd(32)} ${v.label}`))
-    rl.close()
+    closeRl()
     return
   }
 
   if (cmd === 'eval') {
     if (!positional) { console.error('Usage: node cli.js eval <output-dir>'); process.exit(1) }
-    rl.close()
+    closeRl()
     const res = await evaluateOutput(resolve(positional))
     console.log(`\n🔎 Evaluation for ${resolve(positional)}: ${res.passed ? 'PASS' : 'FAIL'} (${res.fails} fails, ${res.warns} warns)`)
     for (const c of res.checks) {
@@ -383,7 +386,7 @@ async function main() {
 
   if (cmd === 'create') {
     const spec = await interactiveSpec(flags)
-    rl.close()
+    closeRl()
     const outDir = resolve(flags.out || join('sastra-output', slugify(spec.idea)))
     await buildOutputs(spec, outDir)
     return
@@ -417,7 +420,7 @@ async function main() {
       url,
       cmd: flags.cmd,
     }
-    rl.close()
+    closeRl()
     const outDir = resolve(flags.out || join('sastra-output', slugify(spec.idea)))
     await buildOutputs(spec, outDir)
     return
@@ -426,7 +429,7 @@ async function main() {
   if (cmd === 'run') {
     if (!positional) { console.error('Usage: node cli.js run <spec.json> [--out DIR]'); process.exit(1) }
     const spec = JSON.parse(await readFile(positional, 'utf8'))
-    rl.close()
+    closeRl()
     const outDir = resolve(flags.out || join('sastra-output', slugify(spec.idea)))
     await buildOutputs(spec, outDir)
     return
@@ -444,7 +447,9 @@ Usage:
 Spec JSON keys: idea, audience, platform, format, lengthSec, voice, accent,
 gender, theme, customTheme, background, frame, captionStyle, music, badge,
 emojis, photos, voiceover, url, cmd, steps, scenes.`)
-  rl.close()
+  closeRl()
 }
 
-main().catch((e) => { console.error('\n❌', e.message || e); process.exit(1) })
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error('\n❌', e.message || e); process.exit(1) })
+}
