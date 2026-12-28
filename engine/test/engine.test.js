@@ -10,6 +10,7 @@ import {
 import { mp3Duration, normalizeSpokenText, wavDuration } from '../voice.js'
 import { evaluateOutput } from '../eval.js'
 import { loadDataUri, parseArgs } from '../cli.js'
+import { LOUDNORM_FILTER, hasAudioStream } from '../edit.js'
 
 test('resolveVoice selects Indian, US, and UK male/female voices', () => {
   const inMale = resolveVoice('auto', { accent: 'in', gender: 'male' })
@@ -129,6 +130,11 @@ test('loadDataUri handles missing and valid asset files', async () => {
   } finally {
     await rm(tmpPng, { force: true })
   }
+})
+
+test('edit.js defines -14 LUFS loudnorm filter and handles missing audio file', async () => {
+  assert.equal(LOUDNORM_FILTER, 'loudnorm=I=-14:TP=-1:LRA=11')
+  assert.equal(await hasAudioStream(join(tmpdir(), 'missing-video.mp4')), false)
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {

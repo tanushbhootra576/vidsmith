@@ -18,3 +18,10 @@
 - [x] **Task 6: Element bounding-box spotlight (`capture.js` -> `render.js`)**
 - [x] **Task 7: Visual scene cards (`terminal`, `diagram`, `stat`, `compare`), transitions & typography**
 - [x] **Task 8: Custom logo (`spec.logo`), `thumbnail.png` export & `musicTrack` auto-ducking**
+
+## Cinetic-Inspired Motion & Mastering Upgrades
+
+- [x] **Task 9: FFmpeg `-14 LUFS` / `-1 dBTP` audio loudness mastering (`loudnorm`) in `engine/edit.js`**
+- [ ] **Task 10: Deterministic frame-stepped 60fps MP4 pipe (`engine/render.js` + `engine/edit.js`)**
+- [ ] **Task 11: Halftone wipe transitions, text-mask effect & pace audit (`engine/render.js` + `engine/eval.js`)**
+- [ ] **Task 12: Motion direction rules in `SKILL.md` + release sync & verification**

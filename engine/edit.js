@@ -84,12 +84,26 @@ function subtitleStyle(captionStyle = 'bold') {
   }
 }
 
+export const LOUDNORM_FILTER = 'loudnorm=I=-14:TP=-1:LRA=11'
+
+export async function hasAudioStream(filePath) {
+  const bin = await getFfmpegBin()
+  if (!bin) return false
+  return new Promise((resolve) => {
+    execFile(bin, ['-i', filePath], { timeout: 8000 }, (_err, stdout, stderr) => {
+      resolve(/Stream\s+#\d+:\d+.*:\s*Audio:/i.test(`${stdout || ''}\n${stderr || ''}`))
+    })
+  })
+}
+
 /**
  * Muxes `inputVideo` + `clips` (from voiceDir) + `srtPath` -> `outMp4`.
+ * Applies -14 LUFS / -1 dBTP loudnorm mastering when audio is present.
  */
-export async function editVideo({ inputVideo, srtPath, clips = [], voiceDir, captionStyle = 'bold', durationSec, outMp4, outPreview }) {
-  if (!(await hasFfmpeg())) {
-    return { ok: false, reason: 'ffmpeg not found (install with: winget install Gyan.FFmpeg)' }
+export async function editVideo({ inputVideo, srtPath, clips = [], voiceDir, captionStyle = 'bold', durationSec, normalizeAudio = true, outMp4, outPreview }) {
+  const bin = await getFfmpegBin()
+  if (!bin) {
+    return { ok: false, reason: 'ffmpeg not found (install imageio-ffmpeg via pip or winget install Gyan.FFmpeg)' }
   }
 
   const args = ['-y', '-i', inputVideo]
@@ -109,10 +123,14 @@ export async function editVideo({ inputVideo, srtPath, clips = [], voiceDir, cap
       return `[${i + 1}:a]adelay=${ms}|${ms}[a${i}]`
     })
     const mixInputs = validClips.map((_, i) => `[a${i}]`).join('')
-    const filterComplex = `[0:v]${vfParts.join(',')}[vout];${delays.join(';')};${mixInputs}amix=inputs=${validClips.length}:duration=longest:normalize=0[aout]`
+    const audioChain = normalizeAudio ? `,${LOUDNORM_FILTER}` : ''
+    const filterComplex = `[0:v]${vfParts.join(',')}[vout];${delays.join(';')};${mixInputs}amix=inputs=${validClips.length}:duration=longest:normalize=0${audioChain}[aout]`
     args.push('-filter_complex', filterComplex, '-map', '[vout]', '-map', '[aout]')
   } else {
     args.push('-vf', vfParts.join(','), '-map', '0:v', '-map', '0:a?')
+    if (normalizeAudio && await hasAudioStream(inputVideo)) {
+      args.push('-af', LOUDNORM_FILTER)
+    }
   }
 
   if (durationSec && durationSec > 0) {
@@ -130,10 +148,6 @@ export async function editVideo({ inputVideo, srtPath, clips = [], voiceDir, cap
     outMp4,
   )
 
-  const bin = await getFfmpegBin()
-  if (!bin) {
-    return { ok: false, reason: 'ffmpeg not found (install imageio-ffmpeg via pip or winget install Gyan.FFmpeg)' }
-  }
   await run(bin, args, 600000)
 
   if (outPreview && !existsSync(outPreview)) {
