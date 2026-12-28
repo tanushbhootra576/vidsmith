@@ -1,0 +1,117 @@
+{
+  "spec": {
+    "idea": "5 morning habits that make you productive",
+    "audience": "students and young professionals",
+    "platform": "YouTube Shorts",
+    "tone": "energetic and friendly",
+    "goal": "Get more followers",
+    "lengthSec": 30,
+    "format": "9:16",
+    "voice": "zara",
+    "captionStyle": "bold"
+  },
+  "hooks": [
+    "Stop scrolling. Nobody is talking about 5 morning habits that make you productive — and that's exactly why it works.",
+    "3 things about 5 morning habits that make you productive that students and young professionals get wrong every single time. Number 2 will shock you.",
+    "I tried 5 morning habits that make you productive for 30 days. The result at day 7 changed everything.",
+    "POV: you finally understand 5 morning habits that make you productive — in the next 40 seconds.",
+    "Nobody tells students and young professionals this about 5 morning habits that make you productive. Watch till the end.",
+    "This 10-second trick for 5 morning habits that make you productive beats everything you know."
+  ],
+  "plan": [
+    {
+      "title": "The hook (first 2 seconds)",
+      "detail": "Open cold on the strongest claim about 5 morning habits that make you productive. No intro. Promise a payoff at the end to hold students and young professionals till the last second."
+    },
+    {
+      "title": "Pattern interrupt at ~40%",
+      "detail": "Change angle, zoom, or question halfway through. Retention drops hardest in the middle."
+    },
+    {
+      "title": "One idea per scene",
+      "detail": "Each scene = one spoken point, 6–12 seconds. If a line needs two breaths, split it."
+    },
+    {
+      "title": "Open loop → payoff",
+      "detail": "Tease the answer in scene 1, pay it off second-last. Loops drive rewatches."
+    },
+    {
+      "title": "CTA matched to the goal",
+      "detail": "End with a follow reason: \"Follow for part 2 — tomorrow I test the extreme version.\""
+    },
+    {
+      "title": "Posting pack for YouTube Shorts",
+      "detail": "Caption with a question, 3–5 niche hashtags, pin your own comment with the part-2 promise."
+    }
+  ],
+  "scenes": [
+    {
+      "id": "xg1itw1i",
+      "role": "Hook",
+      "text": "Stop scrolling. Nobody is talking about 5 morning habits that make you productive — and that's exactly why it works.",
+      "visual": "5 morning habits that make you productive — dramatic opener",
+      "themeId": "charcoal"
+    },
+    {
+      "id": "7mf9uz3u",
+      "role": "Setup",
+      "text": "Most people approach 5 morning habits that make you productive completely backwards. Here is what works, step by step.",
+      "visual": "wrong way vs right way",
+      "themeId": "signal"
+    },
+    {
+      "id": "eqtsi0f9",
+      "role": "Point",
+      "text": "But here's the twist — first — start smaller than you think. One tiny win today beats a perfect plan that never starts.",
+      "visual": "small first step",
+      "themeId": "forest"
+    },
+    {
+      "id": "wyyzzzm1",
+      "role": "Point",
+      "text": "Second — copy what already works. Study the best 5 morning habits that make you productive content, steal the structure, add your own experience.",
+      "visual": "study top creators",
+      "themeId": "paper"
+    },
+    {
+      "id": "bs52rn6e",
+      "role": "Point",
+      "text": "Third — and this is the part nobody expects — consistency beats talent here. Show up daily and the compound effect kicks in fast.",
+      "visual": "consistency streak calendar",
+      "themeId": "ocean"
+    },
+    {
+      "id": "ovz7iqxi",
+      "role": "Payoff",
+      "text": "Do this and 5 morning habits that make you productive stops feeling hard. By day seven you will feel the shift — that is.",
+      "visual": "transformation result",
+      "themeId": "midnight"
+    },
+    {
+      "id": "h3sco0c9",
+      "role": "CTA",
+      "text": "Follow now — tomorrow I test the extreme version of this, and you do not want to miss it.",
+      "visual": "call to action subscribe follow",
+      "themeId": "sand"
+    }
+  ],
+  "score": {
+    "overall": 91,
+    "hook": 83,
+    "retention": 100,
+    "clarity": 95,
+    "cta": 90,
+    "estSeconds": 56,
+    "wordCount": 153
+  },
+  "social": {
+    "caption": "Stop scrolling. Nobody is talking about 5 morning habits that make you productive — and that's exactly why it works.\n\n👇 Follow for part 2 tomorrow.\n\n#viral #learnontiktok #fyp #studywithme #morningroutine",
+    "hashtags": [
+      "#viral",
+      "#learnontiktok",
+      "#fyp",
+      "#studywithme",
+      "#morningroutine"
+    ]
+  }
+}

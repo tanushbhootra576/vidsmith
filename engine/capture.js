@@ -1,0 +1,217 @@
+// Sastra app screen recorder — launches an optional dev command, records a live
+// web app via Playwright's recordVideo, syncs steps to scene durations,
+// tracks cursor/click coordinates for Screen Studio-style zoom & ripples,
+// and saves the raw screen capture (.webm).
+import { execFile, spawn } from 'node:child_process'
+import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { launchBrowser } from './render.js'
+
+function captureSize(format) {
+  if (format === '16:9') return { width: 1280, height: 720 }
+  if (format === '1:1') return { width: 720, height: 720 }
+  return { width: 720, height: 1280 }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function waitForUrl(url, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url)
+      if (res.status < 500) return true
+    } catch { /* server still starting */ }
+    await sleep(500)
+  }
+  throw new Error(`Timed out waiting for ${url} after ${Math.round(timeoutMs / 1000)}s`)
+}
+
+function killTree(child) {
+  if (!child?.pid) return
+  if (process.platform === 'win32') {
+    execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {})
+  } else {
+    try { process.kill(-child.pid, 'SIGTERM') } catch { try { child.kill('SIGTERM') } catch { /* noop */ } }
+  }
+}
+
+async function runStep(page, step, size, t0, events) {
+  const kind = String(step.kind || step.action || '').toLowerCase()
+  const target = step.target || step.selector || ''
+  const value = String(step.value ?? '')
+  switch (kind) {
+    case 'goto':
+      await page.goto(target, { waitUntil: 'load', timeout: 20000 })
+      break
+    case 'wait':
+      await page.waitForTimeout(Number(value) || 1500)
+      break
+    case 'scroll': {
+      if (target) {
+        const loc = /^[.#\[]/.test(target)
+          ? page.locator(target).first()
+          : page.getByText(target, { exact: false }).first()
+        await loc.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
+      } else {
+        const px = Number(value) || 500
+        await page.evaluate((y) => window.scrollBy({ top: y, behavior: 'smooth' }), px)
+      }
+      await page.waitForTimeout(600)
+      break
+    }
+    case 'click': {
+      const loc = target.startsWith('text=') || /^[.#\[]/.test(target)
+        ? page.locator(target).first()
+        : page.getByText(target, { exact: false }).first()
+      const box = await loc.boundingBox({ timeout: 5000 }).catch(() => null)
+      if (box) {
+        const nx = Math.max(0.08, Math.min(0.92, (box.x + box.width / 2) / size.width))
+        const ny = Math.max(0.08, Math.min(0.92, (box.y + box.height / 2) / size.height))
+        events.push({ time: Math.max(0, (Date.now() - t0) / 1000), nx, ny, kind: 'click' })
+      }
+      await loc.click({ timeout: 8000 }).catch(() => {})
+      await page.waitForTimeout(400)
+      break
+    }
+    case 'fill': {
+      const loc = /^[.#\[]/.test(target)
+        ? page.locator(target).first()
+        : page.getByPlaceholder(target, { exact: false }).or(page.getByLabel(target, { exact: false })).first()
+      const box = await loc.boundingBox({ timeout: 5000 }).catch(() => null)
+      if (box) {
+        const nx = Math.max(0.08, Math.min(0.92, (box.x + box.width / 2) / size.width))
+        const ny = Math.max(0.08, Math.min(0.92, (box.y + box.height / 2) / size.height))
+        events.push({ time: Math.max(0, (Date.now() - t0) / 1000), nx, ny, kind: 'focus' })
+      }
+      await loc.fill(value, { timeout: 8000 }).catch(() => {})
+      await page.waitForTimeout(400)
+      break
+    }
+    case 'press':
+      await page.keyboard.press(value || 'Enter')
+      await page.waitForTimeout(500)
+      break
+    case 'hover':
+      await page.locator(target).first().hover({ timeout: 5000 }).catch(() => {})
+      await page.waitForTimeout(400)
+      break
+    default:
+      await page.waitForTimeout(600)
+  }
+}
+
+async function autoShowcase(page, durationSec) {
+  const totalMs = Math.max(4000, durationSec * 1000)
+  const slices = Math.max(3, Math.floor(totalMs / 2500))
+  const stepMs = Math.floor(totalMs / slices)
+  await page.waitForTimeout(Math.min(1500, stepMs))
+  const maxY = await page.evaluate(() => Math.max(0, document.body.scrollHeight - window.innerHeight)).catch(() => 0)
+  for (let i = 1; i < slices; i++) {
+    if (maxY > 50) {
+      const y = Math.round((maxY * i) / Math.max(1, slices - 1))
+      await page.evaluate((top) => window.scrollTo({ top, behavior: 'smooth' }), y).catch(() => {})
+    }
+    await page.waitForTimeout(stepMs)
+  }
+}
+
+/**
+ * Record a live web app session to `outVideo` (.webm) and return cursor/zoom `events`.
+ */
+export async function captureApp({ url, cmd, steps = [], sceneDurations = [], format = '16:9', durationSec = 20, outVideo, outPreview }) {
+  let server = null
+  const tmpDir = await mkdtemp(join(tmpdir(), 'sastra-cap-'))
+  const events = []
+  try {
+    if (cmd) {
+      server = spawn(cmd, { shell: true, stdio: 'ignore', detached: process.platform !== 'win32' })
+      await waitForUrl(url)
+    }
+
+    const size = captureSize(format)
+    const browser = await launchBrowser()
+    let rawWebm = null
+    let startOffsetSec = 0
+    try {
+      // Warm up routes first so dev servers (Next.js/Vite) pre-compile before recording starts
+      const warmCtx = await browser.newContext({ viewport: size })
+      const warmPage = await warmCtx.newPage()
+      await warmPage.goto(url, { waitUntil: 'networkidle', timeout: 25000 }).catch(() => {})
+      const extraUrls = new Set(
+        (steps || []).filter((s) => String(s.kind || '').toLowerCase() === 'goto' && s.target).map((s) => s.target)
+      )
+      for (const s of (steps || [])) {
+        if (String(s.kind || '').toLowerCase() === 'click' && s.target) {
+          const href = await warmPage.getByText(s.target, { exact: false }).first().getAttribute('href').catch(() => null)
+          if (href && href.startsWith('/')) extraUrls.add(new URL(href, url).href)
+        }
+      }
+      for (const u of extraUrls) {
+        await warmPage.goto(u, { waitUntil: 'networkidle', timeout: 20000 }).catch(() => {})
+      }
+      await warmCtx.close()
+
+      const context = await browser.newContext({
+        viewport: size,
+        recordVideo: { dir: tmpDir, size },
+      })
+      const videoCreatedAt = Date.now()
+      const page = await context.newPage()
+      await page.goto(url, { waitUntil: 'networkidle', timeout: 25000 }).catch(() =>
+        page.goto(url, { waitUntil: 'load', timeout: 25000 })
+      )
+      await page.evaluate(() => document.fonts?.ready).catch(() => {})
+      await page.waitForTimeout(700)
+      startOffsetSec = Math.max(0, (Date.now() - videoCreatedAt) / 1000)
+
+      // Align recording t=0 with Scene 1 (after Intro card, before Outro card)
+      const hasSceneTags = steps.some((s) => typeof s.scene === 'number')
+      const screenDuration = sceneDurations.length > 2
+        ? sceneDurations.slice(1, -1).reduce((a, b) => a + b, 0)
+        : durationSec
+
+      const t0 = Date.now()
+      if (outPreview) {
+        await page.waitForTimeout(400)
+        await page.screenshot({ path: outPreview }).catch(() => {})
+      }
+
+      if (hasSceneTags && sceneDurations.length > 2) {
+        let screenOffset = 0
+        for (let si = 1; si < sceneDurations.length - 1; si++) {
+          const targetStartMs = screenOffset * 1000
+          const nowMs = Date.now() - t0
+          if (targetStartMs > nowMs) await page.waitForTimeout(targetStartMs - nowMs)
+          const sceneSteps = steps.filter((s) => s.scene === si)
+          for (const step of sceneSteps) await runStep(page, step, size, t0, events)
+          screenOffset += sceneDurations[si]
+        }
+        const remMs = (screenDuration + 2.0) * 1000 - (Date.now() - t0)
+        if (remMs > 0) await page.waitForTimeout(remMs)
+      } else if (steps && steps.length) {
+        for (const step of steps) await runStep(page, step, size, t0, events)
+        const elapsed = (Date.now() - t0) / 1000
+        if (elapsed < screenDuration) await page.waitForTimeout((screenDuration - elapsed) * 1000)
+      } else {
+        await autoShowcase(page, screenDuration)
+      }
+
+      await context.close()
+      const files = await readdir(tmpDir)
+      const webm = files.find((f) => f.endsWith('.webm'))
+      if (webm) rawWebm = join(tmpDir, webm)
+    } finally {
+      await browser.close()
+    }
+
+    if (!rawWebm) throw new Error('Playwright did not produce a screen recording.')
+    await mkdir(join(outVideo, '..'), { recursive: true })
+    await copyFile(rawWebm, outVideo)
+    return { videoPath: outVideo, size, events, startOffsetSec }
+  } finally {
+    if (server) killTree(server)
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {})
+  }
+}

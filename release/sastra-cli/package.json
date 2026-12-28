@@ -1,0 +1,21 @@
+{
+  "name": "sastra",
+  "version": "1.0.0",
+  "description": "Record your coding session → auto-generate a polished video with voiceover, captions, and edits. Zero config, pure CLI.",
+  "bin": { "sastra": "./bin/sastra.js" },
+  "type": "module",
+  "scripts": {
+    "start": "node ./bin/sastra.js",
+    "postinstall": "node ./scripts/postinstall.js"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0",
+    "chalk": "^5.3.0",
+    "commander": "^12.1.0",
+    "ora": "^8.0.1"
+  },
+  "engines": { "node": ">=20" },
+  "keywords": ["video", "screen-recording", "coding", "tutorial", "content-creation"],
+  "author": "",
+  "license": "MIT"
+}
