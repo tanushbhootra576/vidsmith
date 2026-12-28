@@ -140,7 +140,6 @@ async function buildOutputs(spec, outDir) {
   const voice = resolveVoice(spec.voice, { accent: spec.accent, gender: spec.gender })
   const theme = spec.theme || 'editorial-light'
   const background = spec.background || 'solid'
-  const frame = resolvedFrame
   const captionStyle = spec.captionStyle || 'clean'
   const music = spec.music || 'off'
   const badge = Boolean(spec.badge)
@@ -159,7 +158,7 @@ async function buildOutputs(spec, outDir) {
   const defaultLayout = (mode === 'launch' || mode === 'hackathon') && format === '16:9' && spec.url ? 'split' : 'default'
   const layout = spec.layout || defaultLayout
   const defaultFrame = mode === 'tutorial' ? 'none' : 'clean'
-  const resolvedFrame = spec.frame || defaultFrame
+  const frame = spec.frame || defaultFrame
   const rate = voice.rate
 
   console.log('\n🧭 Building plan…')
