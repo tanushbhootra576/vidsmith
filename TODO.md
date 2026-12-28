@@ -9,5 +9,5 @@
   - Clean unnecessary `\[` escapes in `engine/capture.js` and sync `release/sastra-skill-engine/engine/capture.js`.
 - [x] **Task 3: Export `parseArgs` from `engine/cli.js` and add CLI flag-parsing unit tests**
   - Test boolean flags (`--yes`, `--badge`, `--emojis`, `--photos`), `--layout`, `--mode`, `--accent`, `--gender`, and positional args without executing `main()` on import.
-- [ ] **Task 4: Add skill & release sync verification test**
+- [x] **Task 4: Add skill & release sync verification test**
   - Verify `skill/sastra-video/SKILL.md`, `.opencode/skills/sastra-video/SKILL.md`, and `release/sastra-skill-engine/engine/` match `engine/` source files.

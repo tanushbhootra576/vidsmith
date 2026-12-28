@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import {
   buildSrt, fixScript, generateScript, normalizeFormat, resolveVoice, scoreScript, slugify,
 } from '../brain.js'
@@ -103,4 +105,20 @@ test('parseArgs handles boolean flags, values, and positional args', () => {
   assert.equal(res.flags.mode, 'hackathon')
   assert.equal(res.flags.layout, 'split')
   assert.equal(res.flags.out, 'out-dir')
+})
+
+test('skill and release engine copies stay synchronized with source', async () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  const skillMain = await readFile(join(root, 'skill', 'sastra-video', 'SKILL.md'), 'utf8')
+  const skillOpenCode = await readFile(join(root, '.opencode', 'skills', 'sastra-video', 'SKILL.md'), 'utf8')
+  const skillRelease = await readFile(join(root, 'release', 'sastra-skill-engine', 'skill', 'sastra-video', 'SKILL.md'), 'utf8')
+  assert.equal(skillOpenCode, skillMain)
+  assert.equal(skillRelease, skillMain)
+
+  const engineFiles = ['cli.js', 'brain.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'edit.js', 'eval.js', 'package.json']
+  for (const file of engineFiles) {
+    const src = await readFile(join(root, 'engine', file), 'utf8')
+    const rel = await readFile(join(root, 'release', 'sastra-skill-engine', 'engine', file), 'utf8')
+    assert.equal(rel, src, `release/sastra-skill-engine/engine/${file} is out of sync with engine/${file}`)
+  }
 })
