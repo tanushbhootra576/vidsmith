@@ -25,3 +25,9 @@
 - [x] **Task 10: Deterministic frame-stepped 60fps MP4 pipe (`engine/render.js` + `engine/edit.js`)**
 - [x] **Task 11: Halftone wipe transitions, text-mask effect & pace audit (`engine/render.js` + `engine/eval.js`)**
 - [x] **Task 12: Motion direction rules in `SKILL.md` + release sync & verification**
+
+## Brag / OneTake / Huashu-Motion Inspired Upgrades
+
+- [x] **Task 13: BPM beat-snapping (`snapToBeat`) & beat-locked Web Audio score (`huashu-motion` inspiration)**
+- [ ] **Task 14: Continuous `zoom-morph` / `pan-slide` transitions, carried motif & boundary continuity check (`onetake` inspiration)**
+- [ ] **Task 15: 3-direction creative pitch generator (`generateDirections` + `cli.js pitch`) (`brag` inspiration)**

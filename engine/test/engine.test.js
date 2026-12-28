@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { readFile, writeFile, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
-  buildChapters, buildSrt, fixScript, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify,
+  buildChapters, buildSrt, fixScript, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat,
 } from '../brain.js'
 import { mp3Duration, normalizeSpokenText, wavDuration } from '../voice.js'
 import { auditPace, evaluateOutput } from '../eval.js'
@@ -142,6 +142,13 @@ test('auditPace flags slow scenes over 12 seconds', () => {
   assert.deepEqual(auditPace(fast), [])
   const slow = [{ text: new Array(35).fill('word').join(' ') }]
   assert.equal(auditPace(slow).length, 1)
+})
+
+test('snapDurationToBeat aligns durations to musical bar beats', () => {
+  // At 120 BPM, 2 beats = 1.0s
+  assert.equal(snapDurationToBeat(2.3, 120, 2), 3)
+  // At 60 BPM, 2 beats = 2.0s
+  assert.equal(snapDurationToBeat(2.1, 60, 2), 4)
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {

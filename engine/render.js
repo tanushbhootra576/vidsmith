@@ -54,6 +54,8 @@ function pageHtml({
   badge = false,
   emojis = false,
   music = 'off',
+  bpm = 120,
+  snapToBeat = false,
   layout = 'default',
   quality = '720p',
   fps = 30,
@@ -81,6 +83,8 @@ function pageHtml({
     badge: Boolean(badge),
     emojis: Boolean(emojis),
     music,
+    bpm: Math.max(60, Math.min(200, Number(bpm) || 120)),
+    snapToBeat: Boolean(snapToBeat),
     layout,
     screenStartOffset,
     logoDataUrl,
@@ -920,6 +924,38 @@ window.__drawAt = drawAt;
 
 function addSoundDesign(actx, dest, startWhen, totalSec, introEndSec){
   try {
+    if (CFG.music === 'beat') {
+      var beatSec = 60 / Math.max(60, CFG.bpm || 120);
+      var chord = [261.63, 329.63, 392.00, 493.88];
+      var beatIdx = 0;
+      for (var bt = 0; bt < totalSec - 0.1; bt += beatSec * 2) {
+        var tBeat = startWhen + bt;
+        var freq = chord[beatIdx % chord.length];
+        beatIdx++;
+        var bOsc = actx.createOscillator();
+        var bGain = actx.createGain();
+        bOsc.type = 'sine';
+        bOsc.frequency.setValueAtTime(freq, tBeat);
+        bGain.gain.setValueAtTime(0.001, tBeat);
+        bGain.gain.linearRampToValueAtTime(0.035, tBeat + 0.015);
+        bGain.gain.exponentialRampToValueAtTime(0.001, tBeat + 0.28);
+        bOsc.connect(bGain); bGain.connect(dest);
+        bOsc.start(tBeat); bOsc.stop(tBeat + 0.3);
+      }
+      // Subtle downbeat accent on scene cuts
+      sceneOffsets.slice(1).forEach(function(off){
+        var tc = startWhen + off;
+        var cOsc = actx.createOscillator();
+        var cGain = actx.createGain();
+        cOsc.type = 'triangle';
+        cOsc.frequency.setValueAtTime(140, tc);
+        cOsc.frequency.exponentialRampToValueAtTime(55, tc + 0.08);
+        cGain.gain.setValueAtTime(0.06, tc);
+        cGain.gain.exponentialRampToValueAtTime(0.001, tc + 0.09);
+        cOsc.connect(cGain); cGain.connect(dest);
+        cOsc.start(tc); cOsc.stop(tc + 0.1);
+      });
+    }
     if (CFG.music === 'ambient') {
       var padGain = actx.createGain();
       padGain.gain.setValueAtTime(0.001, startWhen);
@@ -1056,7 +1092,7 @@ export async function renderVideo({
   scenes, format, rate = 1, clips = [], events = [],
   screenVideoPath = '', idea = '', appUrl = '', captionStyle = 'clean',
   theme = 'editorial-light', customTheme = null, background = 'solid',
-  frame = 'clean', badge = false, emojis = false, music = 'off', layout = 'default',
+  frame = 'clean', badge = false, emojis = false, music = 'off', bpm = 120, snapToBeat = false, layout = 'default',
   quality = '720p', fps = 30, screenStartOffset = 0, logoDataUrl = '', musicTrack = null,
   outVideo, outPreview, outThumbnail, onProgress,
 }) {
@@ -1069,7 +1105,7 @@ export async function renderVideo({
       scenes, format, rate, clips, events,
       screenVideoUrl: srv ? srv.url : '',
       idea, appUrl, captionStyle,
-      theme, customTheme, background, frame, badge, emojis, music, layout, quality, fps, screenStartOffset, logoDataUrl, musicTrack,
+      theme, customTheme, background, frame, badge, emojis, music, bpm, snapToBeat, layout, quality, fps, screenStartOffset, logoDataUrl, musicTrack,
     }), { waitUntil: 'load' })
     await page.waitForTimeout(400)
     await page.evaluate(() => window.__preload()).catch(() => {})
@@ -1112,7 +1148,7 @@ export async function renderVideoDeterministic({
   scenes, format, rate = 1, clips = [], voiceDir = '', events = [],
   idea = '', appUrl = '', captionStyle = 'clean',
   theme = 'editorial-light', customTheme = null, background = 'solid',
-  frame = 'clean', badge = false, emojis = false, music = 'off', layout = 'default',
+  frame = 'clean', badge = false, emojis = false, music = 'off', bpm = 120, snapToBeat = false, layout = 'default',
   quality = '720p', fps = 30, logoDataUrl = '',
   outMp4, outPreview, outThumbnail, onProgress,
 }) {

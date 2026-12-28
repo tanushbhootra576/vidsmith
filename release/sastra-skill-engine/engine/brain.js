@@ -281,6 +281,12 @@ export function resolveQuality(q) {
   return String(q || '').toLowerCase().trim() === '1080p' ? '1080p' : '720p'
 }
 
+export function snapDurationToBeat(sec, bpm = 120, beatsPerUnit = 2) {
+  const safeBpm = Math.max(60, Math.min(200, Number(bpm) || 120))
+  const step = (60 / safeBpm) * Math.max(1, Number(beatsPerUnit) || 2)
+  return Math.max(step, Math.ceil(Math.max(0.5, Number(sec) || 0) / step) * step)
+}
+
 export function buildChapters(scenes, rate = 1, durations = []) {
   let offset = 0
   return scenes.map((s, i) => {
