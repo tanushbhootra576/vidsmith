@@ -2,14 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
   buildChapters, buildSrt, fixScript, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify,
 } from '../brain.js'
 import { mp3Duration, normalizeSpokenText, wavDuration } from '../voice.js'
 import { evaluateOutput } from '../eval.js'
-import { parseArgs } from '../cli.js'
+import { loadDataUri, parseArgs } from '../cli.js'
 
 test('resolveVoice selects Indian, US, and UK male/female voices', () => {
   const inMale = resolveVoice('auto', { accent: 'in', gender: 'male' })
@@ -115,6 +115,20 @@ test('resolveQuality and buildChapters format 1080p and YouTube timestamps', () 
     { role: 'Point', headline: 'Live Demo', text: 'Three four' },
   ], 1, [4.0, 8.0])
   assert.equal(chapters, '00:00 Intro\n00:04 Live Demo')
+})
+
+test('loadDataUri handles missing and valid asset files', async () => {
+  assert.equal(await loadDataUri(''), null)
+  assert.equal(await loadDataUri(join(tmpdir(), 'nonexistent-logo.png')), null)
+  const tmpPng = join(tmpdir(), `sastra-test-${Date.now()}.png`)
+  await writeFile(tmpPng, Buffer.from([137, 80, 78, 71]))
+  try {
+    const asset = await loadDataUri(tmpPng)
+    assert.equal(asset.mime, 'image/png')
+    assert.match(asset.dataUrl, /^data:image\/png;base64,/)
+  } finally {
+    await rm(tmpPng, { force: true })
+  }
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {

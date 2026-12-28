@@ -38,6 +38,29 @@ const pick = async (q, options, defIndex = 0) => {
 
 const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4'])
 
+const MIME_TYPES = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+}
+
+export async function loadDataUri(filePath) {
+  if (!filePath) return null
+  try {
+    const buf = await readFile(resolve(filePath))
+    const ext = String(filePath).toLowerCase().slice(String(filePath).lastIndexOf('.'))
+    const mime = MIME_TYPES[ext] || 'application/octet-stream'
+    const b64 = buf.toString('base64')
+    return { b64, mime, dataUrl: `data:${mime};base64,${b64}` }
+  } catch {
+    return null
+  }
+}
+
 export function parseArgs(argv) {
   const flags = {}
   const positionals = []
@@ -278,7 +301,10 @@ async function buildOutputs(spec, outDir) {
   const outWebm = join(outDir, 'video.webm')
   const outMp4 = join(outDir, 'video.mp4')
   const outPreview = join(outDir, 'preview.png')
+  const outThumbnail = join(outDir, 'thumbnail.png')
   const rawCapture = join(outDir, 'raw-capture.webm')
+  const logoAsset = await loadDataUri(spec.logo)
+  const musicAsset = await loadDataUri(spec.musicTrack)
   const ffmpegAvailable = await hasFfmpeg()
 
   let screenVideoPath = ''
@@ -327,8 +353,11 @@ async function buildOutputs(spec, outDir) {
     quality,
     fps,
     screenStartOffset,
+    logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
+    musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
     outVideo: outWebm,
     outPreview,
+    outThumbnail,
     onProgress: (pct) => {
       if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
     },
@@ -357,7 +386,7 @@ async function buildOutputs(spec, outDir) {
   }
 
   const files = {}
-  for (const f of ['video.mp4', 'video.webm', 'preview.png', 'eval.json', 'script.txt', 'captions.srt', 'project.json', 'plan.md', 'POSTING.md', 'embed.html', 'player.html']) {
+  for (const f of ['video.mp4', 'video.webm', 'preview.png', 'thumbnail.png', 'eval.json', 'script.txt', 'captions.srt', 'project.json', 'plan.md', 'POSTING.md', 'embed.html', 'player.html']) {
     try { files[f] = (await stat(join(outDir, f))).size } catch { /* optional */ }
   }
   console.log('\n✅ Done! Output in:', resolve(outDir))

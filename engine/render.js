@@ -57,6 +57,8 @@ function pageHtml({
   quality = '720p',
   fps = 30,
   screenStartOffset = 0,
+  logoDataUrl = '',
+  musicTrack = null,
 }) {
   const [W, H] = sizeFor(format, quality)
   const resolvedTheme = themeById(theme, customTheme)
@@ -80,6 +82,8 @@ function pageHtml({
     music,
     layout,
     screenStartOffset,
+    logoDataUrl,
+    musicTrack,
     clips: clips.map((c) => ({ offset: c.offset, duration: c.duration || 0, b64: c.b64, mime: c.mime })),
   }).replace(/</g, '\\u003c')
 
@@ -124,6 +128,7 @@ const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 const IMAGES = new Map();
 let screenVid = null;
+let logoImg = null;
 
 function preloadMedia(){
   var jobs = CFG.scenes.filter(function(s){return s.imageSeed;}).map(function(s){
@@ -135,6 +140,15 @@ function preloadMedia(){
       im.src = 'https://picsum.photos/seed/' + encodeURIComponent(s.imageSeed) + '/' + CFG.W + '/' + CFG.H;
     });
   });
+  if (CFG.logoDataUrl) {
+    jobs.push(new Promise(function(resolve){
+      var im = new Image();
+      var timer = setTimeout(function(){ resolve(); }, 4000);
+      im.onload = function(){ logoImg = im; clearTimeout(timer); resolve(); };
+      im.onerror = function(){ clearTimeout(timer); resolve(); };
+      im.src = CFG.logoDataUrl;
+    }));
+  }
   if (CFG.screenVideoUrl) {
     jobs.push(new Promise(function(resolve){
       var v = document.createElement('video');
@@ -344,7 +358,14 @@ function drawTitleCard(active, isOutro, local, theme, isLand){
   var totalTextH = titleLines.length * titleSize * 1.2 + (subLines.length ? 28 + subLines.length * 36 : 0);
   var startY = (CFG.H - totalTextH) / 2 + titleSize * 0.4;
 
-  // Single intentional accent rule (48x4px) instead of AI capsule badge
+  // Single intentional accent rule (48x4px) + optional custom logo
+  if (logoImg) {
+    ctx.save();
+    rr(ctx, padX, startY - titleSize - 68, 48, 48, 10);
+    ctx.clip();
+    ctx.drawImage(logoImg, padX, startY - titleSize - 68, 48, 48);
+    ctx.restore();
+  }
   ctx.fillStyle = theme.accent;
   ctx.fillRect(padX, startY - titleSize - 20, 48, 4);
 
@@ -906,6 +927,26 @@ window.__start = async function(){
       }
       var introEndAudio = (CFG.screenVideoUrl && sceneOffsets.length > 1) ? sceneOffsets[1] : 0;
       addSoundDesign(actx, dest, when, total, introEndAudio);
+      if (CFG.musicTrack && CFG.musicTrack.b64) {
+        try {
+          var mBuf = await decodeB64(actx, CFG.musicTrack.b64);
+          var mSrc = actx.createBufferSource();
+          mSrc.buffer = mBuf;
+          mSrc.loop = true;
+          var mGain = actx.createGain();
+          mGain.gain.setValueAtTime(0.085, when);
+          for (var dk = 0; dk < decoded.length; dk++) {
+            var dStart = when + (sceneOffsets[dk] || 0);
+            var dEnd = dStart + decoded[dk].duration;
+            mGain.gain.linearRampToValueAtTime(0.032, dStart + 0.08);
+            mGain.gain.setValueAtTime(0.032, Math.max(dStart + 0.08, dEnd - 0.08));
+            mGain.gain.linearRampToValueAtTime(0.085, dEnd + 0.15);
+          }
+          mGain.gain.linearRampToValueAtTime(0.001, when + total);
+          mSrc.connect(mGain); mGain.connect(dest);
+          mSrc.start(when); mSrc.stop(when + total + 0.1);
+        } catch(e) {}
+      }
       tracks = tracks.concat(dest.stream.getAudioTracks());
       window.__audio = true;
     }catch(e){ window.__audio = false; }
@@ -963,8 +1004,8 @@ export async function renderVideo({
   screenVideoPath = '', idea = '', appUrl = '', captionStyle = 'clean',
   theme = 'editorial-light', customTheme = null, background = 'solid',
   frame = 'clean', badge = false, emojis = false, music = 'off', layout = 'default',
-  quality = '720p', fps = 30, screenStartOffset = 0,
-  outVideo, outPreview, onProgress,
+  quality = '720p', fps = 30, screenStartOffset = 0, logoDataUrl = '', musicTrack = null,
+  outVideo, outPreview, outThumbnail, onProgress,
 }) {
   const srv = screenVideoPath ? await serveFile(screenVideoPath) : null
   const browser = await launchBrowser()
@@ -975,10 +1016,16 @@ export async function renderVideo({
       scenes, format, rate, clips, events,
       screenVideoUrl: srv ? srv.url : '',
       idea, appUrl, captionStyle,
-      theme, customTheme, background, frame, badge, emojis, music, layout, quality, fps, screenStartOffset,
+      theme, customTheme, background, frame, badge, emojis, music, layout, quality, fps, screenStartOffset, logoDataUrl, musicTrack,
     }), { waitUntil: 'load' })
     await page.waitForTimeout(400)
     await page.evaluate(() => window.__preload()).catch(() => {})
+
+    if (outThumbnail) {
+      await page.evaluate(() => window.__drawAt(0.8))
+      await page.waitForTimeout(120)
+      await page.locator('canvas').screenshot({ path: outThumbnail })
+    }
 
     if (outPreview) {
       await page.evaluate(() => window.__drawAt(screenVid ? Math.min(4.0, total * 0.4) : 1.2))
