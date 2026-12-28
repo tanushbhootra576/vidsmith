@@ -15,6 +15,6 @@
 ## Industry-Level Visuals & Output Upgrades
 
 - [x] **Task 5: 1080p/60fps quality preset & YouTube chapter markers in `POSTING.md`**
-- [ ] **Task 6: Element bounding-box spotlight (`capture.js` -> `render.js`)**
+- [x] **Task 6: Element bounding-box spotlight (`capture.js` -> `render.js`)**
 - [ ] **Task 7: Visual scene cards (`terminal`, `diagram`, `stat`, `compare`), transitions & typography**
 - [ ] **Task 8: Custom logo (`spec.logo`), `thumbnail.png` export & `musicTrack` auto-ducking**

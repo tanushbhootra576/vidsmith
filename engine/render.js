@@ -272,7 +272,7 @@ function drawCursor(cx, cy, clickProgress, accent){
 
 function computeCameraAndCursor(screenElapsed){
   var zoom = 1.0, fx = 0.5, fy = 0.5;
-  var curX = 0.5, curY = 0.5, clickProg = -1;
+  var curX = 0.5, curY = 0.5, clickProg = -1, spot = null;
   var evs = CFG.events || [];
   for (var i=0; i<evs.length; i++){
     var e = evs[i];
@@ -283,6 +283,10 @@ function computeCameraAndCursor(screenElapsed){
       curX = prev.nx + (e.nx - prev.nx) * glide;
       curY = prev.ny + (e.ny - prev.ny) * glide;
       if (dt >= 0 && dt <= 0.45) clickProg = dt / 0.45;
+      if (e.kind === 'focus' && e.nw && e.nh && dt >= 0 && dt <= 2.2) {
+        var sa = Math.min(1, dt * 4) * (dt > 1.8 ? (2.2 - dt) / 0.4 : 1);
+        spot = { nx: e.nx, ny: e.ny, nw: e.nw, nh: e.nh, alpha: Math.max(0, sa) };
+      }
       var zIn = dt < 0 ? easeInOut((dt + 0.45) / 0.45) : (dt < 1.6 ? 1 : 1 - easeInOut((dt - 1.6) / 0.8));
       var zAmt = Math.max(0, Math.min(1, zIn));
       if (zAmt > 0.01) {
@@ -293,7 +297,28 @@ function computeCameraAndCursor(screenElapsed){
       break;
     }
   }
-  return { zoom, fx, fy, curX, curY, clickProg, hasEvents: evs.length > 0 };
+  return { zoom, fx, fy, curX, curY, clickProg, spot, hasEvents: evs.length > 0 };
+}
+
+function drawSpotlight(winX, winY, winW, winH, ox, oy, vw, vh, spot, accent){
+  if (!spot || spot.alpha <= 0.02) return;
+  var pad = 10;
+  var sw = Math.min(vw, spot.nw * vw + pad * 2);
+  var sh = Math.min(vh, spot.nh * vh + pad * 2);
+  var sx = winX + ox + vw * spot.nx - sw / 2;
+  var sy = winY + oy + vh * spot.ny - sh / 2;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,' + (0.38 * spot.alpha).toFixed(3) + ')';
+  ctx.beginPath();
+  ctx.rect(winX, winY, winW, winH);
+  rrPath(ctx, sx, sy, sw, sh, 8);
+  ctx.fill('evenodd');
+  ctx.strokeStyle = accent;
+  ctx.globalAlpha = spot.alpha;
+  ctx.lineWidth = 2.5;
+  rr(ctx, sx, sy, sw, sh, 8);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawTitleCard(active, isOutro, local, theme, isLand){
@@ -408,6 +433,7 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   if (screenVid.readyState >= 2) {
     ctx.drawImage(screenVid, vidX + ox, vidY + oy, vw, vh);
   }
+  drawSpotlight(vidX, vidY, vidW, vidH, ox, oy, vw, vh, cam.spot, accent);
   if (cam.hasEvents) {
     drawCursor(vidX + ox + vw * cam.curX, vidY + oy + vh * cam.curY, cam.clickProg, accent);
   }
@@ -574,6 +600,7 @@ function drawDemoCard(active, idx, local, dur, elapsed){
     if (screenVid.readyState >= 2) {
       ctx.drawImage(screenVid, winX + ox, topY + barH + oy, vw, vh);
     }
+    drawSpotlight(winX, topY + barH, drawW, drawH, ox, oy, vw, vh, cam.spot, theme.accent);
     if (cam.hasEvents) {
       var cx = winX + ox + vw * cam.curX;
       var cy = topY + barH + oy + vh * cam.curY;

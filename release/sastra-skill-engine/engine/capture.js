@@ -55,7 +55,9 @@ async function trackBox(loc, size, t0, events, kind = 'click') {
   if (box) {
     const nx = Math.max(0.08, Math.min(0.92, (box.x + box.width / 2) / size.width))
     const ny = Math.max(0.08, Math.min(0.92, (box.y + box.height / 2) / size.height))
-    events.push({ time: Math.max(0, (Date.now() - t0) / 1000), nx, ny, kind })
+    const nw = Math.min(0.9, Math.max(0.04, box.width / size.width))
+    const nh = Math.min(0.9, Math.max(0.04, box.height / size.height))
+    events.push({ time: Math.max(0, (Date.now() - t0) / 1000), nx, ny, nw, nh, kind })
   }
 }
 
