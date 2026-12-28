@@ -1092,7 +1092,7 @@ export async function renderVideo({
   scenes, format, rate = 1, clips = [], events = [],
   screenVideoPath = '', idea = '', appUrl = '', captionStyle = 'clean',
   theme = 'editorial-light', customTheme = null, background = 'solid',
-  frame = 'clean', badge = false, emojis = false, music = 'off', bpm = 120, snapToBeat = false, layout = 'default',
+  frame = 'clean', badge = false, emojis = false, music = 'off', layout = 'default',
   quality = '720p', fps = 30, screenStartOffset = 0, logoDataUrl = '', musicTrack = null,
   outVideo, outPreview, outThumbnail, onProgress,
 }) {
@@ -1148,7 +1148,7 @@ export async function renderVideoDeterministic({
   scenes, format, rate = 1, clips = [], voiceDir = '', events = [],
   idea = '', appUrl = '', captionStyle = 'clean',
   theme = 'editorial-light', customTheme = null, background = 'solid',
-  frame = 'clean', badge = false, emojis = false, music = 'off', bpm = 120, snapToBeat = false, layout = 'default',
+  frame = 'clean', badge = false, emojis = false, music = 'off', layout = 'default',
   quality = '720p', fps = 30, logoDataUrl = '',
   outMp4, outPreview, outThumbnail, onProgress,
 }) {

@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   VOICES, buildChapters, buildHooks, buildSrt, estimateSeconds, fixScript, generatePlan,
-  generateScript, normalizeAccent, normalizeFormat, normalizeGender, resolveQuality, resolveVoice, scoreScript, slugify, socialCaption,
+  generateScript, normalizeAccent, normalizeFormat, normalizeGender, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat, socialCaption,
 } from './brain.js'
 import { captureApp } from './capture.js'
 import { editVideo, hasFfmpeg } from './edit.js'
@@ -183,6 +183,8 @@ async function buildOutputs(spec, outDir) {
   const format = normalizeFormat(spec.format)
   const quality = resolveQuality(spec.quality)
   const fps = Number(spec.fps) === 60 ? 60 : 30
+  const bpm = Math.max(60, Math.min(200, Number(spec.bpm) || 120))
+  const snapToBeat = Boolean(spec.snapToBeat)
   const defaultLayout = (mode === 'launch' || mode === 'hackathon') && format === '16:9' && spec.url ? 'split' : 'default'
   const layout = spec.layout || defaultLayout
   const defaultFrame = mode === 'tutorial' ? 'none' : 'clean'
@@ -238,7 +240,13 @@ async function buildOutputs(spec, outDir) {
       const gen = await generateClips(scenes, voice, { mode: voMode, outDir: voiceDir, apiKey: spec.elevenLabsKey })
       if (gen && gen.clips.length) {
         voiceClips = gen.clips
-        voiceDurations = gen.durations || []
+        voiceDurations = snapToBeat
+          ? (gen.durations || []).map((d) => snapDurationToBeat(d, bpm, 2))
+          : (gen.durations || [])
+        if (snapToBeat) {
+          let acc = 0
+          voiceClips.forEach((c, idx) => { c.offset = acc; c.duration = voiceDurations[idx]; acc += voiceDurations[idx] })
+        }
         voiceDir = gen.dir
         voiceNote = gen.note
         console.log(`   ${gen.note} — ${gen.clips.length} scene clips in voice/`)
@@ -338,7 +346,7 @@ async function buildOutputs(spec, outDir) {
       scenes, format, rate, clips: voiceClips, voiceDir, events: captureEvents,
       idea: brief.idea,
       appUrl: spec.displayUrl || (spec.url && !/localhost|127\.0\.0\.1/.test(spec.url) ? spec.url : ''),
-      captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, layout,
+      captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, bpm, snapToBeat, layout,
       quality, fps, logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       outMp4, outPreview, outThumbnail,
       onProgress: (pct) => {
@@ -352,7 +360,7 @@ async function buildOutputs(spec, outDir) {
       scenes, format, rate, clips: voiceClips, events: captureEvents, screenVideoPath,
       idea: brief.idea,
       appUrl: spec.displayUrl || (spec.url && !/localhost|127\.0\.0\.1/.test(spec.url) ? spec.url : ''),
-      captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, layout,
+      captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, bpm, snapToBeat, layout,
       quality, fps, screenStartOffset,
       logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
