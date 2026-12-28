@@ -8,7 +8,7 @@ import {
   buildChapters, buildSrt, fixScript, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat,
 } from '../brain.js'
 import { mp3Duration, normalizeSpokenText, wavDuration } from '../voice.js'
-import { auditPace, evaluateOutput } from '../eval.js'
+import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
 import { loadDataUri, parseArgs } from '../cli.js'
 import { LOUDNORM_FILTER, hasAudioStream } from '../edit.js'
 
@@ -149,6 +149,11 @@ test('snapDurationToBeat aligns durations to musical bar beats', () => {
   assert.equal(snapDurationToBeat(2.3, 120, 2), 3)
   // At 60 BPM, 2 beats = 2.0s
   assert.equal(snapDurationToBeat(2.1, 60, 2), 4)
+})
+
+test('auditContinuity flags flash/empty boundary scenes', () => {
+  assert.deepEqual(auditContinuity([{ text: 'Clear opening line here.' }, { text: 'Next scene continues smoothly.' }]), [])
+  assert.equal(auditContinuity([{ text: 'Hi' }]).length, 1)
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {

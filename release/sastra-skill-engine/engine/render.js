@@ -819,6 +819,19 @@ function drawDemoCard(active, idx, local, dur, elapsed){
   }
 }
 
+function drawCarriedMotif(elapsed, totalSec, accent){
+  if (!CFG.carryMotif && CFG.layout !== 'split') return;
+  var p = Math.min(1, Math.max(0, elapsed / Math.max(0.1, totalSec)));
+  var mx = 40 + p * (CFG.W - 80);
+  var my = CFG.H - 18;
+  ctx.save();
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(mx, my, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawAt(elapsed){
   var active=CFG.scenes[CFG.scenes.length-1], sceneStart=0, activeIdx=CFG.scenes.length-1;
   for(var i=0;i<CFG.scenes.length;i++){
@@ -830,10 +843,27 @@ function drawAt(elapsed){
   var local = Math.max(0, elapsed - sceneStart);
 
   if (CFG.screenVideoUrl) {
-    drawDemoCard(active, activeIdx, local, dur, elapsed);
-    if (active.transition === 'halftone' && dur - local < 0.38 && dur > 0.8) {
-      drawHalftoneWipe(1 - (dur - local) / 0.38, active.accentColor || CFG.activeTheme?.accent || '#111111');
+    var transP = (dur - local < 0.35 && dur > 0.8) ? easeInOut(1 - (dur - local) / 0.35) : 0;
+    if (active.transition === 'zoom-morph' && transP > 0) {
+      ctx.save();
+      var zm = 1 + 0.12 * transP;
+      ctx.translate(CFG.W / 2, CFG.H / 2);
+      ctx.scale(zm, zm);
+      ctx.translate(-CFG.W / 2, -CFG.H / 2);
+      drawDemoCard(active, activeIdx, local, dur, elapsed);
+      ctx.restore();
+    } else if (active.transition === 'pan-slide' && transP > 0) {
+      ctx.save();
+      ctx.translate(-transP * CFG.W * 0.14, 0);
+      drawDemoCard(active, activeIdx, local, dur, elapsed);
+      ctx.restore();
+    } else {
+      drawDemoCard(active, activeIdx, local, dur, elapsed);
     }
+    if (active.transition === 'halftone' && transP > 0) {
+      drawHalftoneWipe(transP, active.accentColor || CFG.activeTheme?.accent || '#111111');
+    }
+    drawCarriedMotif(elapsed, total, active.accentColor || CFG.activeTheme?.accent || '#2563EB');
     return;
   }
 

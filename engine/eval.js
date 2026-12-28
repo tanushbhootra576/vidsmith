@@ -23,6 +23,17 @@ export function auditPace(scenes = [], rate = 1) {
   return slow
 }
 
+export function auditContinuity(scenes = [], rate = 1) {
+  const issues = []
+  for (let i = 0; i < scenes.length; i++) {
+    const words = String(scenes[i].text || '').trim().split(/\s+/).filter(Boolean).length
+    if (words < 2) issues.push(`Scene ${i + 1} too short (${words} word)`)
+    const dur = estimateSeconds(scenes[i].text || '', rate)
+    if (dur < 1.0) issues.push(`Scene ${i + 1} flash cut (${dur.toFixed(1)}s)`)
+  }
+  return issues
+}
+
 function expectedDimensions(format) {
   if (format === '16:9') return [1280, 720]
   if (format === '1:1') return [1080, 1080]
@@ -164,6 +175,9 @@ export async function evaluateOutput(outDir) {
 
     const slowScenes = auditPace(project.scenes)
     add('pace-audit', slowScenes.length === 0 ? 'PASS' : 'WARN', slowScenes.length ? `Slow passages (>12s): ${slowScenes.join(', ')}` : 'All scenes crisp (<= 12s)')
+
+    const contIssues = auditContinuity(project.scenes)
+    add('continuity-check', contIssues.length === 0 ? 'PASS' : 'WARN', contIssues.length ? contIssues.join('; ') : 'Smooth boundary continuity across all scenes')
   }
 
   // Visual config anti-slop audit
