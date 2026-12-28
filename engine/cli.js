@@ -16,7 +16,7 @@ import {
 import { captureApp } from './capture.js'
 import { editVideo, hasFfmpeg } from './edit.js'
 import { evaluateOutput } from './eval.js'
-import { renderVideo } from './render.js'
+import { renderVideo, renderVideoDeterministic } from './render.js'
 import { generateClips } from './voice.js'
 
 let rl = null
@@ -330,46 +330,46 @@ async function buildOutputs(spec, outDir) {
     screenStartOffset = cap.startOffsetSec || 0
   }
 
-  console.log('🎬 Compositing video (voiceover + captions + framing)…')
-  let lastPct = -1
-  await renderVideo({
-    scenes,
-    format,
-    rate,
-    clips: voiceClips,
-    events: captureEvents,
-    screenVideoPath,
-    idea: brief.idea,
-    appUrl: spec.displayUrl || (spec.url && !/localhost|127\.0\.0\.1/.test(spec.url) ? spec.url : ''),
-    captionStyle,
-    theme,
-    customTheme: spec.customTheme || null,
-    background,
-    frame,
-    badge,
-    emojis,
-    music,
-    layout,
-    quality,
-    fps,
-    screenStartOffset,
-    logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
-    musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
-    outVideo: outWebm,
-    outPreview,
-    outThumbnail,
-    onProgress: (pct) => {
-      if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
-    },
-  })
-
-  if (ffmpegAvailable && spec.mp4 !== false) {
-    console.log('🎬 Exporting MP4 (H.264/AAC via ffmpeg)…')
-    await editVideo({ inputVideo: outWebm, srtPath: null, clips: [], outMp4, outPreview }).catch((e) => {
-      console.log(`   ⚠️ MP4 conversion failed: ${e.message}`)
+  const useDeterministic = !screenVideoPath && ffmpegAvailable && spec.mp4 !== false && (spec.deterministic === true || fps === 60 || quality === '1080p')
+  if (useDeterministic) {
+    console.log(`🎬 Rendering deterministic ${quality} @ ${fps}fps MP4 (frame-stepped)…`)
+    let lastPct = -1
+    await renderVideoDeterministic({
+      scenes, format, rate, clips: voiceClips, voiceDir, events: captureEvents,
+      idea: brief.idea,
+      appUrl: spec.displayUrl || (spec.url && !/localhost|127\.0\.0\.1/.test(spec.url) ? spec.url : ''),
+      captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, layout,
+      quality, fps, logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
+      outMp4, outPreview, outThumbnail,
+      onProgress: (pct) => {
+        if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
+      },
     })
-  } else if (!ffmpegAvailable && spec.mp4 !== false) {
-    console.log('   ⚠️ ffmpeg not found — cannot export MP4. Install with: pip install imageio-ffmpeg')
+  } else {
+    console.log('🎬 Compositing video (voiceover + captions + framing)…')
+    let lastPct = -1
+    await renderVideo({
+      scenes, format, rate, clips: voiceClips, events: captureEvents, screenVideoPath,
+      idea: brief.idea,
+      appUrl: spec.displayUrl || (spec.url && !/localhost|127\.0\.0\.1/.test(spec.url) ? spec.url : ''),
+      captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, layout,
+      quality, fps, screenStartOffset,
+      logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
+      musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
+      outVideo: outWebm, outPreview, outThumbnail,
+      onProgress: (pct) => {
+        if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
+      },
+    })
+
+    if (ffmpegAvailable && spec.mp4 !== false) {
+      console.log('🎬 Exporting MP4 (H.264/AAC via ffmpeg)…')
+      await editVideo({ inputVideo: outWebm, srtPath: null, clips: [], outMp4, outPreview }).catch((e) => {
+        console.log(`   ⚠️ MP4 conversion failed: ${e.message}`)
+      })
+    } else if (!ffmpegAvailable && spec.mp4 !== false) {
+      console.log('   ⚠️ ffmpeg not found — cannot export MP4. Install with: pip install imageio-ffmpeg')
+    }
   }
 
   let primaryVideo = 'video.webm'

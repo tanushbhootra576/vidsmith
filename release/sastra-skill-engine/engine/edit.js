@@ -1,6 +1,6 @@
 // Sastra FFmpeg editor — mixes per-scene voiceover clips, burns styled captions,
 // and exports universal H.264/AAC MP4 (free, local, zero API keys).
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -155,4 +155,74 @@ export async function editVideo({ inputVideo, srtPath, clips = [], voiceDir, cap
   }
 
   return { ok: true, outMp4 }
+}
+
+/**
+ * Pipes deterministic JPEG frames from `writeFrames(pushFrame)` into FFmpeg
+ * and muxes optional voiceover clips with -14 LUFS mastering directly to MP4.
+ */
+export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durationSec, outMp4, writeFrames }) {
+  const bin = await getFfmpegBin()
+  if (!bin) {
+    return { ok: false, reason: 'ffmpeg not found (install imageio-ffmpeg via pip or winget install Gyan.FFmpeg)' }
+  }
+
+  const args = ['-y', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0']
+  const validClips = (clips || []).filter((c) => voiceDir && existsSync(join(voiceDir, c.file)))
+  for (const c of validClips) {
+    args.push('-i', join(voiceDir, c.file))
+  }
+
+  if (validClips.length > 0) {
+    const delays = validClips.map((c, i) => {
+      const ms = Math.max(0, Math.round((c.offset || 0) * 1000))
+      return `[${i + 1}:a]adelay=${ms}|${ms}[a${i}]`
+    })
+    const mixInputs = validClips.map((_, i) => `[a${i}]`).join('')
+    args.push(
+      '-filter_complex', `${delays.join(';')};${mixInputs}amix=inputs=${validClips.length}:duration=longest:normalize=0,${LOUDNORM_FILTER}[aout]`,
+      '-map', '0:v', '-map', '[aout]',
+      '-c:a', 'aac', '-b:a', '192k',
+    )
+  } else {
+    args.push('-map', '0:v')
+  }
+
+  if (durationSec && durationSec > 0) {
+    args.push('-t', String(durationSec.toFixed(3)))
+  }
+
+  args.push(
+    '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+    '-c:v', 'libx264',
+    '-preset', 'fast',
+    '-crf', '20',
+    '-pix_fmt', 'yuv420p',
+    '-movflags', '+faststart',
+    outMp4,
+  )
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { stdio: ['pipe', 'ignore', 'pipe'] })
+    let stderr = ''
+    child.stderr.on('data', (d) => { stderr = (stderr + d.toString()).slice(-1200) })
+    child.on('error', reject)
+    child.on('close', (code) => {
+      if (code === 0) resolve({ ok: true, outMp4 })
+      else reject(new Error(`ffmpeg pipe failed (code ${code}): ${stderr}`))
+    })
+
+    const pushFrame = (buf) => new Promise((res) => {
+      if (!child.stdin.write(buf)) child.stdin.once('drain', res)
+      else res()
+    })
+
+    Promise.resolve()
+      .then(() => writeFrames(pushFrame))
+      .then(() => { child.stdin.end() })
+      .catch((err) => {
+        try { child.kill('SIGKILL') } catch { /* noop */ }
+        reject(err)
+      })
+  })
 }

@@ -3,7 +3,8 @@
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
-import { THEMES, themeById } from './brain.js'
+import { THEMES, estimateSeconds, themeById } from './brain.js'
+import { encodeFramesToMp4 } from './edit.js'
 
 function sizeFor(format, quality = '720p') {
   if (format === '16:9') return quality === '1080p' ? [1920, 1080] : [1280, 720]
@@ -1049,5 +1050,69 @@ export async function renderVideo({
   } finally {
     await browser.close()
     if (srv) srv.close()
+  }
+}
+
+/**
+ * Deterministic frame-stepped renderer (zero dropped frames, exact integer-frame timing).
+ */
+export async function renderVideoDeterministic({
+  scenes, format, rate = 1, clips = [], voiceDir = '', events = [],
+  idea = '', appUrl = '', captionStyle = 'clean',
+  theme = 'editorial-light', customTheme = null, background = 'solid',
+  frame = 'clean', badge = false, emojis = false, music = 'off', layout = 'default',
+  quality = '720p', fps = 30, logoDataUrl = '',
+  outMp4, outPreview, outThumbnail, onProgress,
+}) {
+  const [W, H] = sizeFor(format, quality)
+  const totalSec = scenes.reduce((n, s, i) => n + ((clips[i] && clips[i].duration) ? clips[i].duration : estimateSeconds(s.text, rate)), 0)
+  const totalFrames = Math.max(1, Math.ceil(totalSec * fps))
+  const browser = await launchBrowser()
+  try {
+    const page = await browser.newPage({ viewport: { width: W, height: H } })
+    page.setDefaultTimeout(0)
+    await page.setContent(pageHtml({
+      scenes, format, rate, clips, events,
+      screenVideoUrl: '',
+      idea, appUrl, captionStyle,
+      theme, customTheme, background, frame, badge, emojis, music, layout, quality, fps,
+      logoDataUrl,
+    }), { waitUntil: 'load' })
+    await page.waitForTimeout(300)
+    await page.evaluate(() => window.__preload()).catch(() => {})
+
+    if (outThumbnail) {
+      await page.evaluate(() => window.__drawAt(0.8))
+      await page.locator('canvas').screenshot({ path: outThumbnail })
+    }
+    if (outPreview) {
+      await page.evaluate((t) => window.__drawAt(t), Math.min(1.2, totalSec * 0.4))
+      await page.locator('canvas').screenshot({ path: outPreview })
+    }
+
+    const canvasLoc = page.locator('canvas')
+    let lastPct = -1
+    await encodeFramesToMp4({
+      fps,
+      clips,
+      voiceDir,
+      durationSec: totalSec,
+      outMp4,
+      writeFrames: async (pushFrame) => {
+        for (let f = 0; f < totalFrames; f++) {
+          await page.evaluate((t) => window.__drawAt(t), f / fps)
+          const jpg = await canvasLoc.screenshot({ type: 'jpeg', quality: 92 })
+          await pushFrame(jpg)
+          const pct = Math.round(((f + 1) / totalFrames) * 100)
+          if (pct !== lastPct && pct % 10 === 0 && onProgress) {
+            onProgress(pct)
+            lastPct = pct
+          }
+        }
+      },
+    })
+    return outMp4
+  } finally {
+    await browser.close()
   }
 }
