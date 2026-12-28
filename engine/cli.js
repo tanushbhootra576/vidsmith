@@ -72,6 +72,8 @@ async function interactiveSpec(flags) {
   ]))
   const platform = String(platformRaw)
 
+  const mode = flags.mode || (nonInteractive ? 'launch' : await pick('4b. Video type / mode?', ['launch (product overview)', 'hackathon (problem -> live demo -> stack)', 'tutorial (step-by-step hands-on)', 'walkthrough (full app tour)'], 0)).split(' ')[0]
+
   const orientRaw = flags.format || flags.orientation || (nonInteractive ? '9:16' : await pick('4. Video orientation?', [
     'portrait (9:16 — Shorts / Reels / TikTok)',
     'landscape (16:9 — YouTube)',
@@ -116,7 +118,7 @@ async function interactiveSpec(flags) {
   const captionStyle = flags.captionStyle || flags.captions || 'clean'
 
   const spec = {
-    idea, audience, platform, format, lengthSec,
+    idea, audience, platform, format, lengthSec, mode,
     voice: voiceId, accent, gender,
     theme, frame, background, layout,
     tone, goal, captionStyle,
@@ -138,11 +140,12 @@ async function buildOutputs(spec, outDir) {
   const voice = resolveVoice(spec.voice, { accent: spec.accent, gender: spec.gender })
   const theme = spec.theme || 'editorial-light'
   const background = spec.background || 'solid'
-  const frame = spec.frame || 'clean'
+  const frame = resolvedFrame
   const captionStyle = spec.captionStyle || 'clean'
   const music = spec.music || 'off'
   const badge = Boolean(spec.badge)
   const emojis = Boolean(spec.emojis)
+  const mode = String(spec.mode || (spec.url ? 'launch' : 'short')).toLowerCase()
   const brief = {
     idea: spec.idea, audience: spec.audience || 'general audience',
     platform: spec.platform || 'YouTube Shorts',
@@ -150,8 +153,13 @@ async function buildOutputs(spec, outDir) {
     goal: spec.goal || 'Get more followers',
     lengthSec: Number(spec.lengthSec) || 45,
     isDemo: Boolean(spec.url),
+    mode,
   }
   const format = normalizeFormat(spec.format)
+  const defaultLayout = (mode === 'launch' || mode === 'hackathon') && format === '16:9' && spec.url ? 'split' : 'default'
+  const layout = spec.layout || defaultLayout
+  const defaultFrame = mode === 'tutorial' ? 'none' : 'clean'
+  const resolvedFrame = spec.frame || defaultFrame
   const rate = voice.rate
 
   console.log('\n🧭 Building plan…')
@@ -309,7 +317,7 @@ async function buildOutputs(spec, outDir) {
     badge,
     emojis,
     music,
-    layout: spec.layout || 'default',
+    layout,
     screenStartOffset,
     outVideo: outWebm,
     outPreview,
@@ -384,20 +392,22 @@ async function main() {
 
   if (cmd === 'demo') {
     const url = flags.url || positional
-    if (!url) { console.error('Usage: node cli.js demo --url http://localhost:5173 [--cmd "npm run dev"] [--idea "..."] [--format 16:9] [--accent in|us|uk] [--gender male|female] [--theme editorial-light] [--frame clean|none] [--out DIR]'); process.exit(1) }
+    if (!url) { console.error('Usage: node cli.js demo --url http://localhost:5173 [--cmd "npm run dev"] [--mode launch|hackathon|tutorial|walkthrough] [--idea "..."] [--format 16:9] [--accent in|us|uk] [--gender male|female] [--theme editorial-light] [--frame clean|none] [--layout default|split] [--out DIR]'); process.exit(1) }
+    const demoMode = flags.mode || 'launch'
     const spec = {
       idea: flags.idea || `Live demo of ${url}`,
       audience: flags.audience || 'developers and creators',
       platform: flags.platform || 'YouTube',
       format: flags.format || '16:9',
       lengthSec: Number(flags.length || flags.lengthSec) || 30,
+      mode: demoMode,
       voice: flags.voice || 'auto',
       accent: flags.accent || 'in',
       gender: flags.gender || '',
       theme: flags.theme || 'editorial-light',
-      frame: flags.frame || 'clean',
+      frame: flags.frame || (demoMode === 'tutorial' ? 'none' : 'clean'),
       background: flags.background || flags.bg || 'solid',
-      layout: flags.layout || 'default',
+      layout: flags.layout || ((demoMode === 'launch' || demoMode === 'hackathon') ? 'split' : 'default'),
       tone: flags.tone || 'energetic and friendly',
       goal: flags.goal || 'Get more followers',
       captionStyle: flags.captionStyle || flags.captions || 'clean',

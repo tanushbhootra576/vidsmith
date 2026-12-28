@@ -27,7 +27,8 @@ Shipping a 45-second product demo or hackathon pitch usually means juggling five
 
 ## Features
 
-- **Route-Warmed Live App Capture** — Pre-warms Next.js/Vite routes before recording starts so you never capture `Compiling...` spinners or blank white frames. Supports element-targeted scrolling (`scroll` to text/selector), clicks, typing, and cursor + focus-zoom tracking.
+- **4 Video Modes (`--mode`)** — `launch` (split-screen pitch), `hackathon` (problem → live working demo → architecture → repo), `tutorial` (full-bleed step-by-step hands-on YouTube guide), and `walkthrough` (interactive app tour).
+- **Hands-On Live App Capture** — Pre-warms Next.js/Vite routes before recording starts so you never capture `Compiling...` spinners or blank white frames. Supports realistic character-by-character `type`, file `upload`, `click`, `waitFor` API/UI responses, element-targeted `scroll`, and `highlight` zoom-focus.
 - **Split-Screen & Full-Bleed Layouts** — Choose `split` (alternating 54%/34% live app + kinetic headline and staggered `✓` checklist) or `default` (centered full-bleed or framed capture). You control the theme, frame, background, and captions—no forced templates.
 - **10 Built-in Voices (Indian, US & UK — Male & Female)** — Free Microsoft neural voices via `edge-tts` with automatic retry, tech-term pronunciation smoothing, and offline Windows SAPI fallback.
 - **Universal MP4 Output** — Composites via headless Chromium (`MediaRecorder` + Web Audio) and exports H.264/AAC `video.mp4` via `ffmpeg`.
@@ -147,6 +148,7 @@ For full control over every beat, pass a `spec.json` to `npm run video -- run sp
 | Flag | Options | Default |
 |---|---|---|
 | `--format` | `9:16`, `16:9`, `1:1` | `9:16` |
+| `--mode` | `launch`, `hackathon`, `tutorial`, `walkthrough` | `launch` |
 | `--layout` | `default`, `split` | `default` |
 | `--theme` | `editorial-light`, `clean-dark`, `warm-paper`, `forest-ink`, `slate-blue`, `none` | `editorial-light` |
 | `--frame` | `clean`, `none`, `minimal`, `browser` | `clean` |

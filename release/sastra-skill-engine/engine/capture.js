@@ -37,6 +37,27 @@ function killTree(child) {
   }
 }
 
+function resolveLocator(page, target) {
+  return target.startsWith('text=') || /^[.#\[]/.test(target)
+    ? page.locator(target).first()
+    : page.getByText(target, { exact: false }).first()
+}
+
+function resolveInputLocator(page, target) {
+  return /^[.#\[]/.test(target)
+    ? page.locator(target).first()
+    : page.getByPlaceholder(target, { exact: false }).or(page.getByLabel(target, { exact: false })).or(page.locator('textarea, input[type="text"], input:not([type])').first())
+}
+
+async function trackBox(loc, size, t0, events, kind = 'click') {
+  const box = await loc.boundingBox({ timeout: 5000 }).catch(() => null)
+  if (box) {
+    const nx = Math.max(0.08, Math.min(0.92, (box.x + box.width / 2) / size.width))
+    const ny = Math.max(0.08, Math.min(0.92, (box.y + box.height / 2) / size.height))
+    events.push({ time: Math.max(0, (Date.now() - t0) / 1000), nx, ny, kind })
+  }
+}
+
 async function runStep(page, step, size, t0, events) {
   const kind = String(step.kind || step.action || '').toLowerCase()
   const target = step.target || step.selector || ''
@@ -48,11 +69,17 @@ async function runStep(page, step, size, t0, events) {
     case 'wait':
       await page.waitForTimeout(Number(value) || 1500)
       break
+    case 'waitfor':
+    case 'wait_for': {
+      const loc = resolveLocator(page, target)
+      await loc.waitFor({ state: 'visible', timeout: Number(value) || 15000 }).catch(() => {})
+      await trackBox(loc, size, t0, events, 'focus')
+      await page.waitForTimeout(400)
+      break
+    }
     case 'scroll': {
       if (target) {
-        const loc = /^[.#\[]/.test(target)
-          ? page.locator(target).first()
-          : page.getByText(target, { exact: false }).first()
+        const loc = resolveLocator(page, target)
         await loc.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
       } else {
         const px = Number(value) || 500
@@ -62,31 +89,39 @@ async function runStep(page, step, size, t0, events) {
       break
     }
     case 'click': {
-      const loc = target.startsWith('text=') || /^[.#\[]/.test(target)
-        ? page.locator(target).first()
-        : page.getByText(target, { exact: false }).first()
-      const box = await loc.boundingBox({ timeout: 5000 }).catch(() => null)
-      if (box) {
-        const nx = Math.max(0.08, Math.min(0.92, (box.x + box.width / 2) / size.width))
-        const ny = Math.max(0.08, Math.min(0.92, (box.y + box.height / 2) / size.height))
-        events.push({ time: Math.max(0, (Date.now() - t0) / 1000), nx, ny, kind: 'click' })
-      }
+      const loc = resolveLocator(page, target)
+      await trackBox(loc, size, t0, events, 'click')
       await loc.click({ timeout: 8000 }).catch(() => {})
       await page.waitForTimeout(400)
       break
     }
+    case 'highlight':
+    case 'focus': {
+      const loc = resolveLocator(page, target)
+      await loc.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
+      await trackBox(loc, size, t0, events, 'focus')
+      await page.waitForTimeout(Number(value) || 1000)
+      break
+    }
+    case 'type': {
+      const loc = resolveInputLocator(page, target).first()
+      await trackBox(loc, size, t0, events, 'focus')
+      await loc.click({ timeout: 5000 }).catch(() => {})
+      await loc.pressSequentially(value, { delay: Number(step.delay) || 42 }).catch(() => {})
+      await page.waitForTimeout(350)
+      break
+    }
     case 'fill': {
-      const loc = /^[.#\[]/.test(target)
-        ? page.locator(target).first()
-        : page.getByPlaceholder(target, { exact: false }).or(page.getByLabel(target, { exact: false })).first()
-      const box = await loc.boundingBox({ timeout: 5000 }).catch(() => null)
-      if (box) {
-        const nx = Math.max(0.08, Math.min(0.92, (box.x + box.width / 2) / size.width))
-        const ny = Math.max(0.08, Math.min(0.92, (box.y + box.height / 2) / size.height))
-        events.push({ time: Math.max(0, (Date.now() - t0) / 1000), nx, ny, kind: 'focus' })
-      }
+      const loc = resolveInputLocator(page, target).first()
+      await trackBox(loc, size, t0, events, 'focus')
       await loc.fill(value, { timeout: 8000 }).catch(() => {})
       await page.waitForTimeout(400)
+      break
+    }
+    case 'upload': {
+      const loc = target ? page.locator(target).first() : page.locator('input[type="file"]').first()
+      await loc.setInputFiles(value, { timeout: 8000 }).catch(() => {})
+      await page.waitForTimeout(700)
       break
     }
     case 'press':
@@ -94,7 +129,7 @@ async function runStep(page, step, size, t0, events) {
       await page.waitForTimeout(500)
       break
     case 'hover':
-      await page.locator(target).first().hover({ timeout: 5000 }).catch(() => {})
+      await resolveLocator(page, target).hover({ timeout: 5000 }).catch(() => {})
       await page.waitForTimeout(400)
       break
     default:

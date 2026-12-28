@@ -118,7 +118,24 @@ export function generateScript(brief, hook) {
   const h = (hook && hook.trim()) || hooks[0]
 
   let scenes
-  if (brief.isDemo) {
+  const mode = String(brief.mode || (brief.isDemo ? 'launch' : '')).toLowerCase()
+  if (mode === 'hackathon') {
+    scenes = [
+      mkScene('Hook', h, `${t} problem opener`),
+      mkScene('Setup', `Here is the real problem ${t} solves, demonstrated live from the app.`, 'problem and app entry'),
+      mkScene('Point', `Watch as we enter a live input, trigger the pipeline, and get real results on screen.`, 'live hands-on execution'),
+      mkScene('Point', `Under the hood, the architecture keeps execution fast, modular, and self-contained.`, 'architecture overview'),
+      mkScene('CTA', ctaLine(brief), 'repo and try it'),
+    ]
+  } else if (mode === 'tutorial') {
+    scenes = [
+      mkScene('Hook', `In this tutorial, you will learn how to use ${t} step by step.`, `${t} tutorial goal`),
+      mkScene('Setup', `Step one: open the workspace and configure your starting inputs.`, 'step 1 setup'),
+      mkScene('Point', `Step two: type your prompt or upload your data, then run the action.`, 'step 2 live input'),
+      mkScene('Payoff', `Step three: inspect the live output and verify everything worked cleanly.`, 'step 3 verify output'),
+      mkScene('CTA', ctaLine(brief), 'subscribe and try it'),
+    ]
+  } else if (mode === 'walkthrough' || brief.isDemo) {
     scenes = [
       mkScene('Hook', h, `${t} live opener`),
       mkScene('Setup', `Look at the workflow. Everything lives in one clean workspace with no tab switching.`, 'clean workspace walkthrough'),
