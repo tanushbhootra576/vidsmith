@@ -2,16 +2,16 @@
 
 # Sastra
 
-**One CLI command to script, voice, record, caption, evaluate, and ship product walkthroughs & short videos.**
+**One CLI command to pitch, script, voice, record, caption, master, and verify product walkthroughs & launch videos.**
 
-*Local-first · Zero required API keys · Free neural voices · H.264/AAC MP4 output*
+*Local-first · Zero required API keys · Free neural voices · 1080p60 deterministic MP4 · -14 LUFS audio*
 
 [![Node](https://img.shields.io/badge/node-%3E%3D20-111111?style=flat-square)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-2563EB?style=flat-square)](#license)
 [![TTS](https://img.shields.io/badge/voice-edge--tts%20%7C%20SAPI-10b981?style=flat-square)](#voices)
 [![Capture](https://img.shields.io/badge/capture-Playwright%20%2B%20FFmpeg-EF4444?style=flat-square)](#features)
 
-[Quick Start](#quick-start) · [Why Sastra](#why-sastra) · [Features](#features) · [Walkthrough Spec](#walkthrough-spec) · [CLI Reference](#cli-reference) · [Voices](#voices) · [Agent Skill](#agent-skill)
+[Quick Start](#quick-start) · [Why Sastra](#why-sastra) · [Features](#features) · [Walkthrough Spec](#walkthrough-spec) · [CLI Reference](#cli-reference) · [Voices](#voices) · [Agent Skill](#agent-skill) · [Contributing](#contributing)
 
 </div>
 
@@ -19,21 +19,21 @@
 
 ## Why Sastra
 
-Shipping a 45-second product demo or hackathon pitch usually means juggling five tools: a screen recorder, a TTS generator, a subtitle editor, a video editor, and manual exports.
+Shipping a 45-second product demo, hackathon pitch, or YouTube tutorial usually means stitching together five tools: a screen recorder, a TTS site, a subtitle tool, a video editor, and manual audio leveling.
 
-**Sastra replaces that entire chain with a single terminal command.** Point it at your running app (or give it a topic), choose your voice accent and layout, and get a ready-to-upload **`video.mp4`**, **`captions.srt`**, **`player.html`**, and an automated **`eval.json`** audit.
+**Sastra replaces that chain with a single terminal pipeline.** Point it at your running app (or give it a brief), pick a creative direction, voice accent, and layout, and get a ready-to-publish **`video.mp4`**, **`thumbnail.png`**, **`captions.srt`**, YouTube chapters in **`POSTING.md`**, and an automated **`eval.json`** audit.
 
 ---
 
 ## Features
 
-- **4 Video Modes (`--mode`)** — `launch` (split-screen pitch), `hackathon` (problem → live working demo → architecture → repo), `tutorial` (full-bleed step-by-step hands-on YouTube guide), and `walkthrough` (interactive app tour).
-- **Hands-On Live App Capture** — Pre-warms Next.js/Vite routes before recording starts so you never capture `Compiling...` spinners or blank white frames. Supports realistic character-by-character `type`, file `upload`, `click`, `waitFor` API/UI responses, element-targeted `scroll`, and `highlight` zoom-focus.
-- **Split-Screen & Full-Bleed Layouts** — Choose `split` (alternating 54%/34% live app + kinetic headline and staggered `✓` checklist) or `default` (centered full-bleed or framed capture). You control the theme, frame, background, and captions—no forced templates.
-- **10 Built-in Voices (Indian, US & UK — Male & Female)** — Free Microsoft neural voices via `edge-tts` with automatic retry, tech-term pronunciation smoothing, and offline Windows SAPI fallback.
-- **Universal MP4 Output** — Composites via headless Chromium (`MediaRecorder` + Web Audio) and exports H.264/AAC `video.mp4` via `ffmpeg`.
-- **Built-in Automated Evaluator (`eval`)** — Verifies MP4 video/audio streams, measures audio loudness (`volumedetect` dB), checks copy for AI buzzwords/em-dashes, and extracts `start`, `mid`, and `end` PNG frames for inspection.
-- **Coding Agent Skill (`sastra-video`)** — Drop-in skill for Claude Code, OpenCode, and Antigravity so your coding agent can inspect a repo and generate a walkthrough video directly from the terminal.
+- **3 Creative Directions (`pitch`) & 4 Video Modes (`--mode`)** — Run `pitch` to preview 3 distinct angles before rendering, then build in `launch` (split-screen pitch), `hackathon` (problem → live working proof → architecture → repo), `tutorial` (full-bleed step-by-step guide), or `walkthrough` (interactive app tour).
+- **Hands-On Live App Capture** — Pre-warms Next.js/Vite routes before recording starts (no `Compiling...` spinners or blank white frames). Supports character-by-character `type`, file `upload`, `click`, `waitFor` API/UI responses, element-targeted `scroll`, and bounding-box `highlight` **spotlight dimming + focus zoom**.
+- **Rich Visual Cards & Continuous Transitions** — Mix live browser captures with data-driven `terminal`, `diagram`, `stat`, `compare`, and `text-mask` scenes, connected by `halftone`, `zoom-morph`, and `pan-slide` transitions and a carried geometric motif.
+- **Deterministic 1080p / 60fps MP4 & `-14 LUFS` Audio Mastering** — Frame-stepped JPEG pipe to FFmpeg (`renderVideoDeterministic`) for zero-drop 1080p60 graphic renders, `loudnorm=I=-14:TP=-1:LRA=11` audio mastering, optional `spec.logo`, `thumbnail.png` export, and `spec.musicTrack` auto-ducking.
+- **Beat-Locked Rhythm (`--bpm`, `--snap-beat`, `--music beat`)** — Snap scene durations to musical bars and synthesize a clean beat-locked score synced to your cuts.
+- **10 Built-in Voices (Indian, US & UK — Male & Female)** — Free Microsoft neural voices via `edge-tts` with retry + tech-term pronunciation smoothing and offline Windows SAPI fallback.
+- **Automated Evaluator (`eval`)** — Verifies H.264/AAC streams, measures loudness (`dB`), runs pace (`<= 12s`) and boundary continuity audits, flags AI-slop buzzwords/em-dashes, and extracts `start`/`mid`/`end` inspection frames.
 
 ---
 
@@ -60,72 +60,88 @@ python -m pip install edge-tts imageio-ffmpeg
 
 ### 3. Generate Your First Video
 
+**Preview 3 creative directions for your project:**
+```bash
+npm run video -- pitch --idea "My App"
+```
+
 **Record a live web app walkthrough (16:9 MP4, split-screen, Indian Male voice):**
 ```bash
 npm run video -- demo \
   --url http://localhost:3456 \
   --cmd "npm run dev -- -p 3456" \
-  --idea "My App — Live Walkthrough" \
+  --mode hackathon \
+  --idea "My App — Live Demo" \
   --accent in --gender male \
   --layout split --theme editorial-light \
   --format 16:9 --out sastra-output/demo
 ```
 
-**Generate a short video from a prompt (9:16 MP4, Indian Female voice, pure black background):**
+**Generate a 1080p60 short video from a prompt (Indian Female voice, pure black background):**
 ```bash
 npm run video -- create --yes \
   --idea "5 terminal shortcuts that save hours" \
   --accent in --gender female \
-  --bg none --frame none --format 9:16 \
-  --out sastra-output/short
+  --bg none --frame none --quality 1080p --fps 60 \
+  --format 9:16 --out sastra-output/short
 ```
 
 ---
 
 ## Walkthrough Spec
 
-For full control over every beat, pass a `spec.json` to `npm run video -- run spec.json --out sastra-output/out`:
+For full control over scenes, visual cards, transitions, branding, and interactive Playwright steps, pass a `spec.json` to `npm run video -- run spec.json --out sastra-output/out`:
 
 ```json
 {
   "idea": "TheSuperRAG: Stateless, Self-Healing RAG",
+  "mode": "hackathon",
   "format": "16:9",
+  "quality": "1080p",
+  "fps": 60,
   "layout": "split",
   "voice": "aarav",
   "theme": "editorial-light",
-  "customTheme": {
-    "bg": "#F9FAFB",
-    "surface": "#FFFFFF",
-    "fg": "#111111",
-    "accent": "#2563EB",
-    "muted": "#52525B",
-    "border": "#111111"
-  },
   "frame": "minimal",
   "captionStyle": "clean",
-  "music": "off",
+  "music": "beat",
+  "bpm": 120,
+  "snapToBeat": true,
+  "logo": "./logo.png",
   "displayUrl": "github.com/you/your-repo",
   "url": "http://localhost:3456",
   "cmd": "npm run dev -- -p 3456",
   "steps": [
-    { "scene": 1, "kind": "wait", "value": "1200" },
-    { "scene": 2, "kind": "scroll", "target": "Hybrid Search" },
-    { "scene": 3, "kind": "click", "target": "Launch App" },
-    { "scene": 4, "kind": "goto", "target": "http://localhost:3456/docs" }
+    { "scene": 1, "kind": "type", "target": "Ask a question", "value": "How does hybrid search work?" },
+    { "scene": 1, "kind": "press", "value": "Enter" },
+    { "scene": 2, "kind": "waitFor", "target": "Sources", "value": "12000" },
+    { "scene": 2, "kind": "highlight", "target": "Sources" }
   ],
   "scenes": [
     {
       "role": "Hook",
+      "visualType": "text-mask",
+      "headline": "STATELESS RAG",
+      "transition": "halftone",
       "text": "Most RAG backends store your files on disk and still hallucinate."
     },
     {
-      "role": "Setup",
+      "role": "Point",
       "side": "left",
-      "eyebrow": "ZERO SERVER STORAGE",
-      "headline": "Talk to your data.",
-      "accentColor": "#2563EB",
-      "bullets": ["Client IndexedDB storage", "In-memory Qdrant vectors", "FastEmbed ONNX runtime"],
-      "text": "SuperRAG keeps documents in browser IndexedDB while Qdrant runs statelessly in memory."
+      "eyebrow": "LIVE QUERY",
+      "headline": "Cited. Scored. Streamed.",
+      "bullets": ["Client IndexedDB storage", "Hybrid dense + BM25", "Cross-encoder reranking"],
+      "transition": "zoom-morph",
+      "text": "Type a question and watch it stream a cited answer with confidence scores."
+    },
+    {
+      "role": "Payoff",
+      "side": "right",
+      "eyebrow": "ARCHITECTURE",
+      "headline": "Zero server disk.",
+      "visualType": "diagram",
+      "nodes": ["Browser", "FastAPI", "Qdrant", "LLM"],
+      "text": "IndexedDB keeps files in your browser while Qdrant runs in memory."
     }
   ]
 }
@@ -137,10 +153,11 @@ For full control over every beat, pass a `spec.json` to `npm run video -- run sp
 
 | Command | Description |
 |---|---|
-| `npm run video -- create` | Interactive wizard (topic, format, voice, theme, frame, background, layout) |
+| `npm run video -- pitch --idea "..."` | Generate 3 distinct creative directions before rendering |
+| `npm run video -- create` | Interactive wizard (topic, mode, format, voice, theme, frame, background, layout) |
 | `npm run video -- demo --url <url>` | Record & narrate a live web app (`--cmd` auto-starts/stops dev server) |
 | `npm run video -- run <spec.json>` | Render from a custom spec file |
-| `npm run video -- eval <dir>` | Audit MP4 streams, audio loudness (`dB`), copy quality, and extract frames |
+| `npm run video -- eval <dir>` | Audit MP4 streams, loudness (`dB`), pace, continuity, copy, and extract frames |
 | `npm run video -- voices` | List all available Indian, US, and UK voices |
 
 ### Customization Flags
@@ -150,11 +167,12 @@ For full control over every beat, pass a `spec.json` to `npm run video -- run sp
 | `--format` | `9:16`, `16:9`, `1:1` | `9:16` |
 | `--mode` | `launch`, `hackathon`, `tutorial`, `walkthrough` | `launch` |
 | `--layout` | `default`, `split` | `default` |
+| `--quality` / `--fps` | `720p`, `1080p` / `30`, `60` | `720p` / `30` |
 | `--theme` | `editorial-light`, `clean-dark`, `warm-paper`, `forest-ink`, `slate-blue`, `none` | `editorial-light` |
 | `--frame` | `clean`, `none`, `minimal`, `browser` | `clean` |
 | `--bg` | `solid`, `subtle-gradient`, `none` | `solid` |
 | `--captionStyle` | `clean`, `bold`, `neon`, `minimal`, `off` | `clean` |
-| `--music` | `off`, `ambient` | `off` |
+| `--music` | `off`, `ambient`, `beat` (or `spec.musicTrack` file with auto-ducking) | `off` |
 | `--voiceover` | `auto`, `edge`, `sapi`, `elevenlabs`, `off` | `auto` |
 
 ---
@@ -192,7 +210,7 @@ Install `sastra-video` globally so your coding agent can inspect any codebase an
 ```
 
 Prompt example in Claude Code / OpenCode / Antigravity:
-> *"Use sastra-video to create a 16:9 MP4 walkthrough of this project with an Indian male voice and split-screen layout."*
+> *"Use sastra-video to pitch 3 directions and create a 16:9 MP4 hackathon demo of this project with an Indian male voice."*
 
 ---
 
@@ -200,10 +218,10 @@ Prompt example in Claude Code / OpenCode / Antigravity:
 
 Every run outputs a self-contained folder:
 
-- `video.mp4` (H.264/AAC) & `video.webm`
-- `preview.png` (poster frame)
+- `video.mp4` (H.264/AAC, `-14 LUFS` mastered) & `video.webm`
+- `thumbnail.png` & `preview.png`
 - `voice/` (per-scene `.mp3` / `.wav` clips)
-- `script.txt`, `captions.srt`, `plan.md`, `POSTING.md`, `project.json`
+- `script.txt`, `captions.srt`, `plan.md`, `POSTING.md` (with YouTube chapters), `project.json`
 - `embed.html`, `player.html`
 - `eval/` (`frame-start.png`, `frame-mid.png`, `frame-end.png`) + `eval.json`
 
@@ -213,7 +231,7 @@ Every run outputs a self-contained folder:
 
 ```text
 sastra/
-├── engine/         # Core terminal CLI (cli, brain, capture, voice, render, edit, eval)
+├── engine/         # Core terminal CLI (cli, brain, capture, voice, render, edit, eval, test/)
 ├── skill/          # sastra-video agent skill + Windows/macOS/Linux installers
 ├── .opencode/      # Project-local OpenCode skill copy
 ├── src/            # Optional React + Vite + Tailwind CSS v4 Web Studio
@@ -221,19 +239,22 @@ sastra/
 └── release/        # Packaged distribution archives
 ```
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for pipeline data flow and design rules.
+
 ---
 
 ## Contributing
 
-Contributions, bug reports, and new themes/voice adapters are welcome:
+Contributions, bug reports, and new visual cards/voice adapters are welcome:
 
 1. Fork the repository and create a feature branch.
-2. Run syntax & lint checks before submitting:
+2. Keep `engine/` and `release/sastra-skill-engine/engine/` synchronized (enforced by unit tests).
+3. Run tests, linter, and build before opening a PR:
    ```bash
-   npm run lint
-   node --check engine/cli.js
+   npm test
+   npx oxlint engine/
+   npm run build
    ```
-3. Open a pull request describing what changed and include a sample `eval.json` if modifying rendering or capture.
 
 ---
 
