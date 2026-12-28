@@ -38,13 +38,13 @@ function killTree(child) {
 }
 
 function resolveLocator(page, target) {
-  return target.startsWith('text=') || /^[.#\[]/.test(target)
+  return target.startsWith('text=') || /^[.#[]/.test(target)
     ? page.locator(target).first()
     : page.getByText(target, { exact: false }).first()
 }
 
 function resolveInputLocator(page, target) {
-  return /^[.#\[]/.test(target)
+  return /^[.#[]/.test(target)
     ? page.locator(target).first()
     : page.getByPlaceholder(target, { exact: false }).or(page.getByLabel(target, { exact: false })).or(page.locator('textarea, input[type="text"], input:not([type])').first())
 }
