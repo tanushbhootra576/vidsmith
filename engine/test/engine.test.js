@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { readFile, writeFile, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
-  buildChapters, buildSrt, fixScript, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat,
+  buildChapters, buildSrt, fixScript, generateDirections, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat,
 } from '../brain.js'
 import { mp3Duration, normalizeSpokenText, wavDuration } from '../voice.js'
 import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
@@ -154,6 +154,13 @@ test('snapDurationToBeat aligns durations to musical bar beats', () => {
 test('auditContinuity flags flash/empty boundary scenes', () => {
   assert.deepEqual(auditContinuity([{ text: 'Clear opening line here.' }, { text: 'Next scene continues smoothly.' }]), [])
   assert.equal(auditContinuity([{ text: 'Hi' }]).length, 1)
+})
+
+test('generateDirections returns 3 distinct creative video directions', () => {
+  const dirs = generateDirections({ idea: 'TheSuperRAG' })
+  assert.equal(dirs.length, 3)
+  assert.equal(new Set(dirs.map((d) => d.mode)).size, 3)
+  assert.ok(dirs.every((d) => d.hook && d.outline && d.transition))
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {

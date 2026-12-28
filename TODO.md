@@ -30,4 +30,4 @@
 
 - [x] **Task 13: BPM beat-snapping (`snapToBeat`) & beat-locked Web Audio score (`huashu-motion` inspiration)**
 - [x] **Task 14: Continuous `zoom-morph` / `pan-slide` transitions, carried motif & boundary continuity check (`onetake` inspiration)**
-- [ ] **Task 15: 3-direction creative pitch generator (`generateDirections` + `cli.js pitch`) (`brag` inspiration)**
+- [x] **Task 15: 3-direction creative pitch generator (`generateDirections` + `cli.js pitch`) (`brag` inspiration)**

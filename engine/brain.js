@@ -83,6 +83,45 @@ export function buildHooks(brief) {
   ]
 }
 
+export function generateDirections(brief) {
+  const t = topicOf(brief.idea)
+  return [
+    {
+      id: 'launch-split',
+      title: '1. Beat-Locked Product Launch (Split-Screen)',
+      mode: 'launch',
+      layout: 'split',
+      transition: 'halftone',
+      music: 'beat',
+      bpm: 120,
+      hook: `Why juggle five tools for ${t} when one command does it all?`,
+      outline: 'Hook -> Split-screen live UI + checklist bullets -> Architecture diagram -> GitHub CTA',
+    },
+    {
+      id: 'hackathon-proof',
+      title: '2. Continuous-Take Hackathon Pitch (Live Input -> Result)',
+      mode: 'hackathon',
+      layout: 'split',
+      transition: 'zoom-morph',
+      music: 'off',
+      bpm: 120,
+      hook: `Most tools stall on ${t}. Watch it solve a real query live.`,
+      outline: 'Problem -> Live typing/upload -> Spotlight on output -> Stat card -> Repo CTA',
+    },
+    {
+      id: 'tutorial-walkthrough',
+      title: '3. Full-Bleed Step-by-Step Tutorial',
+      mode: 'tutorial',
+      layout: 'default',
+      transition: 'pan-slide',
+      music: 'off',
+      bpm: 100,
+      hook: `Here is how to set up and run ${t} in under a minute.`,
+      outline: 'Goal -> Terminal install -> Live UI walkthrough -> Verify output -> Next steps',
+    },
+  ]
+}
+
 export function generatePlan(brief) {
   const t = topicOf(brief.idea), aud = brief.audience || 'your audience'
   const g = String(brief.goal || '').toLowerCase()

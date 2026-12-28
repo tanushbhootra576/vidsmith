@@ -10,7 +10,7 @@ import { mkdir, readFile, writeFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  VOICES, buildChapters, buildHooks, buildSrt, estimateSeconds, fixScript, generatePlan,
+  VOICES, buildChapters, buildHooks, buildSrt, estimateSeconds, fixScript, generateDirections, generatePlan,
   generateScript, normalizeAccent, normalizeFormat, normalizeGender, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat, socialCaption,
 } from './brain.js'
 import { captureApp } from './capture.js'
@@ -406,6 +406,20 @@ async function buildOutputs(spec, outDir) {
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2)
   const { flags, positional } = parseArgs(rest)
+
+  if (cmd === 'pitch') {
+    const idea = flags.idea || positional || 'Your Project'
+    closeRl()
+    const dirs = generateDirections({ idea, audience: flags.audience || 'developers' })
+    console.log(`\n🎬 3 Creative Directions for "${idea}":\n`)
+    dirs.forEach((d) => {
+      console.log(`  ${d.title}`)
+      console.log(`    Hook: ${d.hook}`)
+      console.log(`    Config: mode=${d.mode} · layout=${d.layout} · transition=${d.transition} · music=${d.music} (${d.bpm} BPM)`)
+      console.log(`    Flow: ${d.outline}\n`)
+    })
+    return
+  }
 
   if (cmd === 'voices') {
     console.log('🎙️  Sastra voices (Indian, US, UK — Male & Female)\n')
