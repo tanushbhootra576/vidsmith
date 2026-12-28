@@ -466,6 +466,35 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
     ctx.fillStyle = theme.muted || fg;
     ctx.font = '700 22px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
     ctx.fillText(String(st.label || ''), x + w / 2, y + h / 2 + 58);
+  } else if (vt === 'text-mask') {
+    var maskLabel = String(active.headline || active.text || 'SASTRA').toUpperCase();
+    var mCanvas = document.createElement('canvas');
+    mCanvas.width = Math.max(1, Math.round(w));
+    mCanvas.height = Math.max(1, Math.round(h));
+    var mCtx = mCanvas.getContext('2d');
+    mCtx.textAlign = 'center';
+    mCtx.textBaseline = 'middle';
+    var mSize = Math.round(Math.min(w * 0.19, 132));
+    mCtx.font = '900 ' + mSize + 'px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
+    var mLines = wrap(mCtx, maskLabel, w * 0.88).slice(0, 2);
+    var mStartY = mCanvas.height / 2 - ((mLines.length - 1) * mSize * 0.56);
+    for (var ml = 0; ml < mLines.length; ml++) {
+      mCtx.fillStyle = '#000000';
+      mCtx.fillText(mLines[ml], mCanvas.width / 2, mStartY + ml * mSize * 1.12);
+    }
+    mCtx.globalCompositeOperation = 'source-in';
+    if (screenVid && screenVid.readyState >= 2) {
+      mCtx.drawImage(screenVid, 0, 0, mCanvas.width, mCanvas.height);
+    } else {
+      var mg = mCtx.createLinearGradient(0, 0, mCanvas.width, mCanvas.height);
+      var shift = (local * 0.35) % 1;
+      mg.addColorStop(0, accent);
+      mg.addColorStop(Math.max(0.05, Math.min(0.95, 0.4 + 0.3 * Math.sin(shift * Math.PI * 2))), fg);
+      mg.addColorStop(1, accent);
+      mCtx.fillStyle = mg;
+      mCtx.fillRect(0, 0, mCanvas.width, mCanvas.height);
+    }
+    ctx.drawImage(mCanvas, x, y);
   } else if (vt === 'compare') {
     var split = easeInOut(Math.min(1, local / Math.max(1.0, dur * 0.65)));
     var divX = x + w * (0.25 + 0.5 * split);
@@ -486,6 +515,26 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(divX - 2, y, 4, h);
     ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawHalftoneWipe(progress, color){
+  if (progress <= 0 || progress >= 1) return;
+  var cols = 16, rows = 9;
+  var cw = CFG.W / cols, ch = CFG.H / rows;
+  var maxR = Math.hypot(cw, ch) * 0.58;
+  ctx.save();
+  ctx.fillStyle = color;
+  for (var r = 0; r < rows; r++) {
+    for (var c = 0; c < cols; c++) {
+      var delay = ((c / cols) * 0.45 + (r / rows) * 0.25);
+      var p = Math.max(0, Math.min(1, (progress - delay) / 0.35));
+      if (p <= 0) continue;
+      ctx.beginPath();
+      ctx.arc(c * cw + cw / 2, r * ch + ch / 2, p * maxR, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -778,6 +827,9 @@ function drawAt(elapsed){
 
   if (CFG.screenVideoUrl) {
     drawDemoCard(active, activeIdx, local, dur, elapsed);
+    if (active.transition === 'halftone' && dur - local < 0.38 && dur > 0.8) {
+      drawHalftoneWipe(1 - (dur - local) / 0.38, active.accentColor || CFG.activeTheme?.accent || '#111111');
+    }
     return;
   }
 

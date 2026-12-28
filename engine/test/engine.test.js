@@ -8,7 +8,7 @@ import {
   buildChapters, buildSrt, fixScript, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify,
 } from '../brain.js'
 import { mp3Duration, normalizeSpokenText, wavDuration } from '../voice.js'
-import { evaluateOutput } from '../eval.js'
+import { auditPace, evaluateOutput } from '../eval.js'
 import { loadDataUri, parseArgs } from '../cli.js'
 import { LOUDNORM_FILTER, hasAudioStream } from '../edit.js'
 
@@ -135,6 +135,13 @@ test('loadDataUri handles missing and valid asset files', async () => {
 test('edit.js defines -14 LUFS loudnorm filter and handles missing audio file', async () => {
   assert.equal(LOUDNORM_FILTER, 'loudnorm=I=-14:TP=-1:LRA=11')
   assert.equal(await hasAudioStream(join(tmpdir(), 'missing-video.mp4')), false)
+})
+
+test('auditPace flags slow scenes over 12 seconds', () => {
+  const fast = [{ text: 'Short punchy scene.' }]
+  assert.deepEqual(auditPace(fast), [])
+  const slow = [{ text: new Array(35).fill('word').join(' ') }]
+  assert.equal(auditPace(slow).length, 1)
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {

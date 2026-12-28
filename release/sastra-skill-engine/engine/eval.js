@@ -5,6 +5,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { getFfmpegBin, runFfmpeg } from './edit.js'
+import { estimateSeconds } from './brain.js'
 
 const AI_BUZZWORDS = [
   'unlock', 'seamless', 'seamlessly', 'game-changer', 'game changer',
@@ -12,6 +13,15 @@ const AI_BUZZWORDS = [
   'unleash', 'next-level', 'next level', 'empower', 'synergy',
   'transformative', 'cutting-edge', 'cutting edge',
 ]
+
+export function auditPace(scenes = [], rate = 1) {
+  const slow = []
+  scenes.forEach((s, i) => {
+    const est = estimateSeconds(s.text || '', rate)
+    if (est > 12) slow.push(`Scene ${i + 1} (~${Math.round(est)}s)`)
+  })
+  return slow
+}
 
 function expectedDimensions(format) {
   if (format === '16:9') return [1280, 720]
@@ -151,6 +161,9 @@ export async function evaluateOutput(outDir) {
 
     const longScenes = project.scenes.filter((s) => String(s.text || '').trim().split(/\s+/).length > 26).length
     add('copy-pacing', longScenes === 0 ? 'PASS' : 'WARN', longScenes ? `${longScenes} scene(s) exceed 26 words` : 'All scenes concise (<= 26 words)')
+
+    const slowScenes = auditPace(project.scenes)
+    add('pace-audit', slowScenes.length === 0 ? 'PASS' : 'WARN', slowScenes.length ? `Slow passages (>12s): ${slowScenes.join(', ')}` : 'All scenes crisp (<= 12s)')
   }
 
   // Visual config anti-slop audit
