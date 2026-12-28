@@ -24,4 +24,4 @@
 - [x] **Task 9: FFmpeg `-14 LUFS` / `-1 dBTP` audio loudness mastering (`loudnorm`) in `engine/edit.js`**
 - [x] **Task 10: Deterministic frame-stepped 60fps MP4 pipe (`engine/render.js` + `engine/edit.js`)**
 - [x] **Task 11: Halftone wipe transitions, text-mask effect & pace audit (`engine/render.js` + `engine/eval.js`)**
-- [ ] **Task 12: Motion direction rules in `SKILL.md` + release sync & verification**
+- [x] **Task 12: Motion direction rules in `SKILL.md` + release sync & verification**
