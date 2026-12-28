@@ -100,7 +100,7 @@ async function detectEdgeTts() {
   return null
 }
 
-function normalizeSpokenText(text) {
+export function normalizeSpokenText(text) {
   return String(text || '')
     .replace(/\s*[—–]{1,2}\s*/g, ', ')
     .replace(/\bTheSuperRAG\b/gi, 'The Super Rag')
@@ -145,14 +145,14 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner) {
   return { clips, note: `edge-tts neural voice "${cfg.name}" (${voice.gender}, ${voice.accentLabel || voice.label})`, log: '' }
 }
 
-function wavDuration(buf) {
+export function wavDuration(buf) {
   if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') return 0
   const byteRate = buf.readUInt32LE(28)
   if (!byteRate) return 0
   return (buf.length - 44) / byteRate
 }
 
-function mp3Duration(buf) {
+export function mp3Duration(buf) {
   const bitratesV1L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
   const bitratesV2L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
   const ratesV1 = [44100, 48000, 32000, 0]

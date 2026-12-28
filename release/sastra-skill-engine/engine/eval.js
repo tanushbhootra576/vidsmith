@@ -176,6 +176,8 @@ export async function evaluateOutput(outDir) {
     evaluatedAt: new Date().toISOString(),
   }
 
-  await writeFile(join(outDir, 'eval.json'), JSON.stringify(result, null, 2))
+  if (existsSync(outDir)) {
+    await writeFile(join(outDir, 'eval.json'), JSON.stringify(result, null, 2))
+  }
   return result
 }

@@ -11,6 +11,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
+    "test": "node --test engine/test/*.test.js",
     "video": "node engine/cli.js"
   },
   "dependencies": {

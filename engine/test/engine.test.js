@@ -1,0 +1,95 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import {
+  buildSrt, fixScript, generateScript, normalizeFormat, resolveVoice, scoreScript, slugify,
+} from '../brain.js'
+import { mp3Duration, normalizeSpokenText, wavDuration } from '../voice.js'
+import { evaluateOutput } from '../eval.js'
+
+test('resolveVoice selects Indian, US, and UK male/female voices', () => {
+  const inMale = resolveVoice('auto', { accent: 'in', gender: 'male' })
+  assert.equal(inMale.accent, 'in')
+  assert.equal(inMale.gender, 'Male')
+  assert.equal(inMale.edgeVoice, 'en-IN-PrabhatNeural')
+
+  const inFemale = resolveVoice('auto', { accent: 'in', gender: 'female' })
+  assert.equal(inFemale.accent, 'in')
+  assert.equal(inFemale.gender, 'Female')
+  assert.equal(inFemale.edgeVoice, 'en-IN-NeerjaExpressiveNeural')
+
+  const custom = resolveVoice('en-GB-HollieNeural')
+  assert.equal(custom.edgeVoice, 'en-GB-HollieNeural')
+})
+
+test('generateScript produces distinct, clean scenes across modes', () => {
+  const base = { idea: 'SuperRAG Demo', audience: 'developers', goal: 'Try it', lengthSec: 45, isDemo: true }
+  for (const mode of ['launch', 'hackathon', 'tutorial', 'walkthrough']) {
+    const scenes = generateScript({ ...base, mode })
+    assert.ok(scenes.length >= 4, `Expected >=4 scenes for mode=${mode}`)
+    for (const s of scenes) {
+      assert.ok(s.text.trim().length > 0)
+      assert.equal(s.text.includes('—'), false, 'Should not emit em-dashes')
+    }
+  }
+})
+
+test('scoreScript and fixScript strip fillers and score CTA', () => {
+  const scenes = [
+    { role: 'Hook', text: 'Basically um this tool actually works.' },
+    { role: 'CTA', text: 'Clone the repo and try it today.' },
+  ]
+  const fixed = fixScript(scenes, { idea: 'CLI tool', audience: 'devs', goal: 'Try it' })
+  assert.equal(/\bbasically\b|\bactually\b|\bum\b/i.test(fixed.scenes[0].text), false)
+  const score = scoreScript(fixed.scenes)
+  assert.equal(score.cta, 90)
+  assert.ok(score.overall >= 70)
+})
+
+test('buildSrt honors explicit clip durations', () => {
+  const scenes = [
+    { role: 'Hook', text: 'One two three' },
+    { role: 'CTA', text: 'Four five six' },
+  ]
+  const srt = buildSrt(scenes, 1, [2.0, 3.5])
+  assert.match(srt, /00:00:00,000 --> 00:00:02,000/)
+  assert.match(srt, /00:00:02,000 --> 00:00:05,500/)
+})
+
+test('normalizeFormat and slugify handle aliases safely', () => {
+  assert.equal(normalizeFormat('landscape'), '16:9')
+  assert.equal(normalizeFormat('shorts'), '9:16')
+  assert.equal(normalizeFormat('square'), '1:1')
+  assert.equal(slugify('Hello, World! 2026'), 'hello-world-2026')
+})
+
+test('voice helpers normalize text and measure WAV/MP3 buffers', () => {
+  assert.equal(normalizeSpokenText('TheSuperRAG — fast'), 'The Super Rag, fast')
+  assert.equal(normalizeSpokenText('SuperRAG rocks'), 'Super Rag rocks')
+
+  assert.equal(wavDuration(Buffer.alloc(10)), 0)
+  const wav = Buffer.alloc(44 + 32000)
+  wav.write('RIFF', 0, 'ascii')
+  wav.writeUInt32LE(32000, 28) // 32000 bytes/sec -> 1.0s
+  assert.equal(wavDuration(wav), 1)
+
+  assert.equal(mp3Duration(Buffer.alloc(0)), 0)
+  // Valid MPEG-1 Layer 3 frame header: 0xFF 0xFB (sync + MPEG1 + Layer3 + no CRC), 0x50 (64kbps, 44100Hz)
+  const frameLen = Math.floor((1152 / 8 * 64000) / 44100)
+  const mp3 = Buffer.alloc(frameLen)
+  mp3[0] = 0xff
+  mp3[1] = 0xfb
+  mp3[2] = 0x50
+  mp3[3] = 0x00
+  const dur = mp3Duration(mp3)
+  assert.ok(Math.abs(dur - 1152 / 44100) < 0.001)
+})
+
+test('evaluateOutput fails cleanly when output directory is missing', async () => {
+  const missing = join(tmpdir(), `sastra-missing-${Date.now()}`)
+  const res = await evaluateOutput(missing)
+  assert.equal(res.passed, false)
+  assert.equal(res.checks[0].name, 'project.json')
+  assert.equal(res.checks[0].status, 'FAIL')
+})
