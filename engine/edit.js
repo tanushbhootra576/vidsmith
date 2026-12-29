@@ -111,58 +111,247 @@ function encodeWavPcm16(samples, sampleRate = 44100) {
   return buf
 }
 
+export const MUSIC_STYLES = ['off', 'ambient', 'beat', 'lofi', 'pulse', 'cinematic', 'chiptune', 'uplift']
+
+const midiHz = (midi) => 440 * Math.pow(2, (midi - 69) / 12)
+
+const CHORD_PROGRESSIONS = [
+  [0, -3, 5, 3],
+  [0, 5, 8, 7],
+  [0, -5, 3, 10],
+  [0, 7, 5, -2],
+]
+
 /**
- * Synthesizes the same beat/ambient music bed the browser renderer creates,
- * so deterministic frame-stepped MP4 exports keep their soundtrack.
+ * Synthesizes a style-specific music bed for deterministic frame-stepped MP4
+ * exports. Each style has its own harmony, rhythm, and timbre; seed shifts key
+ * and progression so two videos with the same style still sound different.
  */
-export function synthesizeMusicWav({ music = 'ambient', bpm = 120, durationSec = 0, sceneOffsets = [] } = {}) {
+export function synthesizeMusicWav({ music = 'ambient', bpm = 120, durationSec = 0, sceneOffsets = [], seed = 0 } = {}) {
   if (!music || music === 'off' || !(durationSec > 0)) return null
   const sr = 44100
   const n = Math.max(1, Math.ceil(durationSec * sr))
   const mix = new Float32Array(n)
+  const style = String(music).toLowerCase()
+  const safeBpm = Math.max(60, Math.min(200, Number(bpm) || 120))
+  const beatSec = 60 / safeBpm
+  const s = Number(seed) >>> 0
+  let noiseState = (s ^ 0x9e3779b9) >>> 0
+  const rand = () => {
+    noiseState = (Math.imul(noiseState, 1664525) + 1013904223) >>> 0
+    return noiseState / 4294967296 * 2 - 1
+  }
+  const transpose = (s % 7) - 3
+  const progression = CHORD_PROGRESSIONS[Math.floor(s / 7) % CHORD_PROGRESSIONS.length]
+  const baseRoot = 48 + transpose
 
-  const addTone = (startSec, durSec, freq, gain, { sweepTo = null, attack = 0.015, decay = 0.3, shape = 'sine' } = {}) => {
+  const addTone = (startSec, durSec, freq, gain, { sweepTo = null, attack = 0.015, decay = 0.3, shape = 'sine', vibrato = 0 } = {}) => {
     const start = Math.max(0, Math.floor(startSec * sr))
+    if (start >= n) return
     const total = Math.max(1, Math.floor(durSec * sr))
     const end = Math.min(n, start + total)
     for (let i = start; i < end; i++) {
       const t = (i - start) / sr
       if (t > durSec) break
       const env = t < attack ? t / attack : Math.exp(-(t - attack) / Math.max(0.02, decay) * 4)
-      const f = sweepTo ? freq + (sweepTo - freq) * Math.min(1, t / Math.max(0.01, durSec)) : freq
+      const f = (sweepTo ? freq + (sweepTo - freq) * Math.min(1, t / Math.max(0.01, durSec)) : freq) * (1 + vibrato * Math.sin(2 * Math.PI * 5.2 * t))
       const phase = 2 * Math.PI * f * t
-      const wave = shape === 'triangle' ? (2 / Math.PI) * Math.asin(Math.sin(phase)) : Math.sin(phase)
+      let wave
+      if (shape === 'triangle') wave = (2 / Math.PI) * Math.asin(Math.sin(phase))
+      else if (shape === 'square') wave = Math.sin(phase) >= 0 ? 0.72 : -0.72
+      else if (shape === 'saw') wave = 2 * ((phase / (2 * Math.PI)) % 1) - 1
+      else wave = Math.sin(phase)
       mix[i] += wave * gain * env * Math.min(1, (durSec - t) / 0.02)
     }
   }
 
-  if (music === 'beat') {
-    const beatSec = 60 / Math.max(60, Math.min(200, Number(bpm) || 120))
-    const chord = [261.63, 329.63, 392.0, 493.88]
-    let beatIdx = 0
-    for (let bt = 0; bt < durationSec - 0.1; bt += beatSec * 2) {
-      addTone(bt, 0.3, chord[beatIdx % chord.length], 0.075, { attack: 0.012, decay: 0.28 })
-      beatIdx++
+  const addNoise = (startSec, durSec, gain, { decay = 0.05, attack = 0.002 } = {}) => {
+    const start = Math.max(0, Math.floor(startSec * sr))
+    if (start >= n) return
+    const end = Math.min(n, start + Math.max(1, Math.floor(durSec * sr)))
+    for (let i = start; i < end; i++) {
+      const t = (i - start) / sr
+      const env = t < attack ? t / attack : Math.exp(-(t - attack) / Math.max(0.01, decay) * 4)
+      mix[i] += rand() * gain * env
     }
-    for (const off of sceneOffsets.slice(1)) {
-      if (off > 0 && off < durationSec) addTone(off, 0.12, 140, 0.11, { sweepTo: 55, attack: 0.005, decay: 0.1, shape: 'triangle' })
+  }
+
+  const chordAt = (bar, minor = true) => {
+    const root = baseRoot + progression[((bar % progression.length) + progression.length) % progression.length]
+    return {
+      root,
+      notes: [root + 12, root + (minor ? 15 : 16), root + 19, root + (minor ? 22 : 23)],
     }
-  } else if (music === 'ambient') {
-    for (const freq of [130.81, 196.0, 246.94]) {
-      const start = Math.floor(0.6 * sr)
-      const end = Math.min(n, Math.floor((durationSec - 0.8) * sr))
+  }
+  const cutTick = (off, gain = 0.11) => {
+    if (off > 0 && off < durationSec) addTone(off, 0.14, 150, gain, { sweepTo: 48, attack: 0.004, decay: 0.11, shape: 'sine' })
+  }
+
+  if (style === 'ambient') {
+    const root = midiHz(baseRoot)
+    const tones = [root, root * 1.5, root * 2.01, root * 2.5]
+    for (const freq of tones) {
+      const start = Math.floor(0.5 * sr)
+      const end = Math.min(n, Math.floor((durationSec - 0.7) * sr))
       for (let i = Math.max(0, start); i < end; i++) {
         const t = i / sr
         const env = Math.min(1, (t - 0.4) / 1.0) * Math.min(1, Math.max(0, durationSec - t) / 1.2)
-        const lfo = 0.8 + 0.2 * Math.sin(2 * Math.PI * 0.12 * t + freq)
-        mix[i] += Math.sin(2 * Math.PI * freq * t) * 0.038 * env * lfo
+        const lfo = 0.78 + 0.22 * Math.sin(2 * Math.PI * (0.08 + freq * 0.0002) * t + freq)
+        mix[i] += Math.sin(2 * Math.PI * freq * t) * 0.036 * env * lfo
       }
     }
+    const scale = [0, 3, 5, 7, 10, 12, 15, 17]
+    for (let t = 1.4; t < durationSec - 0.5; t += 2.8) {
+      const note = root * 4 * Math.pow(2, scale[Math.floor(rand() * scale.length) / 12])
+      addTone(t, 1.6, note, 0.028, { attack: 0.04, decay: 0.9, shape: 'sine' })
+    }
+  } else if (style === 'beat') {
+    const barSec = beatSec * 4
+    const bars = Math.ceil(durationSec / barSec)
+    for (let bar = 0; bar < bars; bar++) {
+      const tBar = bar * barSec
+      if (tBar >= durationSec) break
+      const chord = chordAt(bar, true)
+      for (let b = 0; b < 4; b++) {
+        const t = tBar + b * beatSec
+        if (t >= durationSec) break
+        if (b === 0 || b === 2) addTone(t, 0.22, 130, 0.17, { sweepTo: 46, attack: 0.004, decay: 0.12, shape: 'sine' })
+        if (b === 1 || b === 3) addNoise(t, 0.09, 0.042, { attack: 0.002, decay: 0.055 })
+        if (b === 1 || b === 3) addNoise(t + beatSec * 0.5, 0.028, 0.016, { attack: 0.001, decay: 0.02 })
+        for (let e = 0; e < 2; e++) {
+          const te = t + e * beatSec * 0.5
+          if (te < durationSec) addTone(te, beatSec * 0.42, midiHz(chord.root - 12), 0.052, { attack: 0.012, decay: 0.16, shape: 'triangle' })
+        }
+      }
+      chord.notes.slice(0, 3).forEach((note, i) => {
+        addTone(tBar, beatSec * 1.6, midiHz(note), 0.032, { attack: 0.025, decay: 0.55, shape: 'saw' })
+        addTone(tBar + beatSec * 0.02, beatSec * 1.4, midiHz(note + 12), 0.012 * (i + 1), { attack: 0.02, decay: 0.4, shape: 'triangle' })
+      })
+    }
+    sceneOffsets.slice(1).forEach((off) => cutTick(off, 0.13))
+  } else if (style === 'lofi') {
+    const swing = beatSec * 0.58
+    const barSec = beatSec * 4
+    const bars = Math.ceil(durationSec / barSec)
+    for (let bar = 0; bar < bars; bar++) {
+      const tBar = bar * barSec
+      if (tBar >= durationSec) break
+      const chord = chordAt(bar, true)
+      chord.notes.forEach((note, i) => {
+        addTone(tBar + i * 0.018, beatSec * 3.2, midiHz(note), 0.04, { attack: 0.06, decay: 0.9, shape: 'triangle', vibrato: 0.0015 })
+        addTone(tBar + i * 0.018 + 0.011, beatSec * 3.0, midiHz(note), 0.016, { attack: 0.08, decay: 0.8, shape: 'sine', vibrato: 0.001 })
+      })
+      for (let b = 0; b < 4; b++) {
+        const t = tBar + b * beatSec
+        if (t >= durationSec) break
+        if (b === 0 || b === 2) addTone(t, 0.24, 105, 0.13, { sweepTo: 44, attack: 0.008, decay: 0.13, shape: 'sine' })
+        if (b === 1 || b === 3) addNoise(t, 0.16, 0.038, { attack: 0.003, decay: 0.075 })
+        addNoise(t, 0.03, 0.014, { attack: 0.001, decay: 0.018 })
+        addNoise(t + swing, 0.025, 0.010, { attack: 0.001, decay: 0.015 })
+        if (b === 1 || b === 3) addTone(t + swing, beatSec * 0.45, midiHz(chord.root - 5), 0.038, { attack: 0.02, decay: 0.2, shape: 'triangle' })
+      }
+    }
+    // vinyl crackle
+    for (let t = 0.2; t < durationSec - 0.2; t += 0.22) addNoise(t, 0.015, 0.006, { attack: 0.001, decay: 0.006 })
+    sceneOffsets.slice(1).forEach((off) => cutTick(off, 0.07))
+  } else if (style === 'pulse') {
+    const barSec = beatSec * 4
+    const bars = Math.ceil(durationSec / barSec)
+    const sixteenth = beatSec / 4
+    const arp = [0, 7, 12, 15, 12, 7, 3, 7]
+    for (let bar = 0; bar < bars; bar++) {
+      const tBar = bar * barSec
+      if (tBar >= durationSec) break
+      const chord = chordAt(bar, true)
+      addTone(tBar, barSec * 1.05, midiHz(chord.root), 0.022, { attack: 0.2, decay: 1.4, shape: 'saw' })
+      addTone(tBar, barSec * 1.05, midiHz(chord.notes[1]), 0.016, { attack: 0.25, decay: 1.2, shape: 'sine' })
+      for (let step = 0; step < 16; step++) {
+        const t = tBar + step * sixteenth
+        if (t >= durationSec) break
+        if (step % 4 === 0) addTone(t, 0.18, 120, 0.14, { sweepTo: 46, attack: 0.004, decay: 0.1, shape: 'sine' })
+        if (step % 2 === 1) addNoise(t, 0.022, 0.014, { attack: 0.001, decay: 0.015 })
+        if (step % 2 === 0) addTone(t, sixteenth * 1.5, midiHz(chord.root + 12 + arp[step % arp.length]), 0.026, { attack: 0.006, decay: 0.11, shape: 'square' })
+        if (step % 4 === 2) addTone(t, sixteenth * 1.8, midiHz(chord.root), 0.05, { attack: 0.008, decay: 0.14, shape: 'saw' })
+      }
+    }
+    sceneOffsets.slice(1).forEach((off) => cutTick(off, 0.1))
+  } else if (style === 'cinematic') {
+    const root = midiHz(baseRoot - 12)
+    const start = Math.floor(0.3 * sr)
+    const end = Math.min(n, Math.floor((durationSec - 0.6) * sr))
+    for (let i = Math.max(0, start); i < end; i++) {
+      const t = i / sr
+      const env = Math.min(1, (t - 0.2) / 1.4) * Math.min(1, Math.max(0, durationSec - t) / 1.5)
+      mix[i] += (Math.sin(2 * Math.PI * root * t) * 0.045 + Math.sin(2 * Math.PI * root * 1.5 * t) * 0.02) * env
+    }
+    const barSec = Math.max(2.4, beatSec * 4)
+    const bars = Math.ceil(durationSec / barSec)
+    for (let bar = 0; bar < bars; bar++) {
+      const tBar = bar * barSec
+      if (tBar >= durationSec - 0.3) break
+      const chord = chordAt(bar, true)
+      chord.notes.forEach((note, i) => {
+        addTone(tBar, Math.min(barSec * 1.15, durationSec - tBar), midiHz(note), 0.03, { attack: 0.6, decay: 1.5, shape: i % 2 ? 'sine' : 'triangle', vibrato: 0.002 })
+      })
+      if (bar % 2 === 0) addTone(tBar, 0.5, 72, 0.14, { sweepTo: 38, attack: 0.02, decay: 0.32, shape: 'sine' })
+    }
+    sceneOffsets.slice(1).forEach((off) => {
+      if (off > 0 && off < durationSec) {
+        addTone(off, 0.45, 86, 0.12, { sweepTo: 36, attack: 0.015, decay: 0.3, shape: 'sine' })
+        addNoise(off, 0.4, 0.02, { attack: 0.05, decay: 0.18 })
+      }
+    })
+    for (let t = 2.0; t < durationSec - 1.0; t += 4.2) {
+      addTone(t, 1.4, midiHz(baseRoot + 24 + progression[(Math.floor(t / 4.2)) % progression.length]), 0.022, { attack: 0.05, decay: 0.8, shape: 'sine' })
+    }
+  } else if (style === 'chiptune') {
+    const barSec = beatSec * 4
+    const bars = Math.ceil(durationSec / barSec)
+    const sixteenth = beatSec / 4
+    const arp = [0, 4, 7, 12, 7, 4, 0, 7, 3, 7, 10, 12, 10, 7, 3, 0]
+    for (let bar = 0; bar < bars; bar++) {
+      const tBar = bar * barSec
+      if (tBar >= durationSec) break
+      const chord = chordAt(bar, false)
+      for (let step = 0; step < 16; step++) {
+        const t = tBar + step * sixteenth
+        if (t >= durationSec) break
+        addTone(t, sixteenth * 1.1, midiHz(chord.root + 24 + arp[(step + bar * 3) % arp.length]), 0.028, { attack: 0.003, decay: 0.045, shape: 'square' })
+        if (step % 4 === 0 || step % 4 === 2) addTone(t, beatSec * 0.35, midiHz(chord.root - 12), 0.055, { attack: 0.004, decay: 0.15, shape: 'triangle' })
+        if (step % 8 === 4) addNoise(t, 0.08, 0.036, { attack: 0.001, decay: 0.045 })
+        if (step % 2 === 1) addNoise(t, 0.018, 0.012, { attack: 0.001, decay: 0.012 })
+      }
+    }
+    sceneOffsets.slice(1).forEach((off) => cutTick(off, 0.1))
+  } else if (style === 'uplift') {
+    const barSec = beatSec * 4
+    const bars = Math.ceil(durationSec / barSec)
+    const pluckPattern = [0, 2, 1, 2, 0, 2, 1, 3]
+    for (let bar = 0; bar < bars; bar++) {
+      const tBar = bar * barSec
+      if (tBar >= durationSec) break
+      const chord = chordAt(bar, false)
+      for (let step = 0; step < 8; step++) {
+        const t = tBar + step * (beatSec * 0.5)
+        if (t >= durationSec) break
+        const note = chord.notes[pluckPattern[step] % chord.notes.length]
+        addTone(t, beatSec * 0.75, midiHz(note + 12), 0.034, { attack: 0.004, decay: 0.2, shape: 'triangle' })
+        if (step % 2 === 0) addTone(t, beatSec * 0.42, midiHz(chord.root - 12), 0.048, { attack: 0.01, decay: 0.14, shape: 'sine' })
+        if (step === 2 || step === 6) addNoise(t, 0.09, 0.03, { attack: 0.002, decay: 0.045 })
+        if (step % 2 === 1) addNoise(t, 0.02, 0.012, { attack: 0.001, decay: 0.015 })
+        if (step === 0 || step === 4) addTone(t, 0.16, 118, 0.1, { sweepTo: 48, attack: 0.004, decay: 0.09, shape: 'sine' })
+      }
+      addTone(tBar, barSec * 1.02, midiHz(chord.notes[0]), 0.018, { attack: 0.15, decay: 1.1, shape: 'sine' })
+    }
+    sceneOffsets.slice(1).forEach((off) => cutTick(off, 0.08))
+  } else {
+    // Unknown style falls back to ambient
+    return synthesizeMusicWav({ music: 'ambient', bpm, durationSec, sceneOffsets, seed })
   }
 
   // gentle global fades to avoid clicks
   const fadeIn = Math.min(n, Math.floor(0.2 * sr))
-  const fadeOut = Math.min(n, Math.floor(0.5 * sr))
+  const fadeOut = Math.min(n, Math.floor(0.6 * sr))
   for (let i = 0; i < fadeIn; i++) mix[i] *= i / fadeIn
   for (let i = 0; i < fadeOut; i++) mix[n - 1 - i] *= i / fadeOut
   return encodeWavPcm16(mix, sr)

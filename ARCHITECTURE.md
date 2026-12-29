@@ -9,10 +9,11 @@ Vidsmith is a local-first, terminal-driven video creation engine, agent skill, a
 - `engine/`: Core Node.js CLI pipeline (ESM, zero required API keys).
   - `cli.js`: Command entrypoint (`create`, `demo`, `run`, `pitch`, `eval`, `voices`), flag parser, and orchestrator (`buildOutputs`).
   - `brain.js`: Voice/theme/format definitions, 3-direction pitch generator, script generation (`launch`, `hackathon`, `tutorial`, `walkthrough`, `short`), viral scoring, auto-fixer, SRT & chapter builders.
+  - `direction.js`: Ten complete creative directions (`ink-editorial`, `brutal-poster`, `midnight-terminal`, `swiss-modern`, `neon-dusk`, `warm-zine`, `deep-blueprint`, `solar-cinema`, `mono-noir`, `cobalt-pop`) bundling palette, typography, card/frame language, backdrop, captions, transition, music style, tempo, and default voice; deterministic per-idea resolution with `--vibe` / `--seed` overrides.
   - `voice.js` & `voice.ps1`: TTS synthesis (`edge-tts` with retry, Windows SAPI offline fallback, ElevenLabs) + pure-Node WAV/MP3 duration measurement.
   - `capture.js`: Playwright live-app recorder with pre-recording route warmup, element-targeted scrolling, `type`, `upload`, `click`, `waitFor`, `highlight`, and bounding-box spotlight tracking.
-  - `render.js`: Headless Chromium `<canvas>` + Web Audio compositor supporting `default` and `split` layouts, `terminal`/`diagram`/`stat`/`compare`/`text-mask` cards, `halftone`/`zoom-morph`/`pan-slide` transitions, user-chosen `theme`/`frame`/`background`/`captionStyle`, deterministic frame-stepped export, and `-21dB` auto-ducking music.
-  - `edit.js`: FFmpeg binary resolution (`PATH` or `imageio-ffmpeg`), deterministic WAV music synthesis, frame-pipe encoding, and `-14 LUFS` H.264/AAC MP4 mastering.
+  - `render.js`: Headless Chromium `<canvas>` + Web Audio compositor driven by the resolved creative direction: `default` and `split` layouts, `terminal`/`diagram`/`stat`/`compare`/`text-mask` cards in multiple card styles, typography-aware titles, backdrop treatments, caption styles, frame overlays, scene transitions, deterministic frame-stepped export, and music ducking. Explicit per-spec `theme`/`frame`/`background`/`layout`/`captionStyle` overrides win over direction defaults.
+  - `edit.js`: FFmpeg binary resolution (`PATH` or `imageio-ffmpeg`), seeded deterministic WAV synthesis in seven music styles (`ambient`, `beat`, `lofi`, `pulse`, `cinematic`, `chiptune`, `uplift`), frame-pipe encoding, and `-14 LUFS` H.264/AAC MP4 mastering.
   - `eval.js`: Automated output verifier (MP4/WebM stream checks, loudness, silence, duration, dimensions, pace & continuity audits, copy anti-slop checks, and `eval/frame-*.png` extraction).
   - `cache.js`: SHA-256 segment cache for synthesized voice clips and VTT cues.
   - `review.js`: Local click-to-edit review studio with Range-safe video serving and background re-render API.
@@ -24,6 +25,7 @@ Vidsmith is a local-first, terminal-driven video creation engine, agent skill, a
 
 ```text
 spec / CLI flags
+  -> direction.js (vibe -> palette, typography, frame, backdrop, captions, transition, music, voice)
   -> brain.js (pitch, plan, scenes, score, SRT, chapters)
   -> voice.js (edge-tts / SAPI clips + exact clip durations)
   -> capture.js (route warmup + scene-synced Playwright recording + spotlight events)
@@ -34,6 +36,6 @@ spec / CLI flags
 
 ## Architectural Rules
 
-1. **No AI-slop defaults:** Visuals respect user-chosen `theme`, `frame`, `background`, `layout`, and `captionStyle`.
+1. **Distinct outputs, no AI-slop defaults:** Every idea resolves a creative direction so looks, motion, music, and voice vary; explicit user choices for `theme`, `frame`, `background`, `layout`, `captionStyle`, `music`, or `voice` always win.
 2. **Zero external test/build side effects:** Unit tests in `engine/test/` must run offline without launching browsers or network calls.
 3. **Single source of truth:** Keep `engine/` and `release/vidsmith-skill-engine/engine/` synchronized.

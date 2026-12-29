@@ -16,7 +16,8 @@ import {
   generateScript, normalizeAccent, normalizeFormat, normalizeGender, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat, socialCaption,
 } from './brain.js'
 import { captureApp, captureTerminalCommands } from './capture.js'
-import { editVideo, hasFfmpeg } from './edit.js'
+import { DIRECTIONS, resolveDirection } from './direction.js'
+import { MUSIC_STYLES, editVideo, hasFfmpeg } from './edit.js'
 import { evaluateOutput } from './eval.js'
 import { renderVideo, renderVideoDeterministic, videoSize } from './render.js'
 import { startReviewServer } from './review.js'
@@ -57,6 +58,16 @@ function applyRenderFlags(spec, flags) {
   if (flags.quality !== undefined) spec.quality = flags.quality
   if (flags.fps !== undefined) spec.fps = Number(flags.fps) || spec.fps
   if (flags.bpm !== undefined) spec.bpm = Number(flags.bpm) || spec.bpm
+  if (flags.vibe !== undefined) spec.vibe = flags.vibe
+  else if (flags.direction !== undefined) spec.vibe = flags.direction
+  if (flags.seed !== undefined) spec.seed = flags.seed
+  if (flags.theme !== undefined) spec.theme = flags.theme
+  if (flags.frame !== undefined) spec.frame = flags.frame
+  if (flags.background !== undefined) spec.background = flags.background
+  else if (flags.bg !== undefined) spec.background = flags.bg
+  if (flags.layout !== undefined) spec.layout = flags.layout
+  if (flags.captionStyle !== undefined) spec.captionStyle = flags.captionStyle
+  else if (flags.captions !== undefined) spec.captionStyle = flags.captions
   const snap = flags['snap-beat'] !== undefined ? flagTrue(flags, 'snap-beat') : (flags.snapToBeat !== undefined ? isBoolTrue(flags.snapToBeat) : undefined)
   if (snap !== undefined) spec.snapToBeat = snap
   if (flags.logo !== undefined) spec.logo = flags.logo
@@ -147,48 +158,63 @@ async function interactiveSpec(flags) {
   let accent = normalizeAccent(flags.accent)
   let gender = normalizeGender(flags.gender)
   let voiceId = flags.voice || ''
+  const vibeInput = flags.vibe || flags.direction || 'auto'
+  const previewDir = resolveDirection(vibeInput, { idea, seed: flags.seed })
+  const dirVoice = VOICES.find((v) => v.id === previewDir.voice) || VOICES[0]
   if (!voiceId) {
     if (nonInteractive) {
-      voiceId = resolveVoice('auto', { accent: accent || 'in', gender: gender || 'Female' }).id
+      if (accent || gender) {
+        const match = (!accent || dirVoice.accent === accent) && (!gender || dirVoice.gender === gender)
+        voiceId = match ? dirVoice.id : resolveVoice('auto', { accent, gender }).id
+      } else {
+        voiceId = 'auto'
+      }
     } else {
       if (!accent) {
-        const accChoice = await pick('6. Voice accent?', ['Indian English (en-IN)', 'US English (en-US)', 'UK English (en-GB)', 'Any'], 0)
-        accent = normalizeAccent(accChoice.split(' ')[0])
+        const accChoice = await pick('6. Voice accent?', ['Auto (from vibe)', 'Indian English (en-IN)', 'US English (en-US)', 'UK English (en-GB)', 'Any'], 0)
+        accent = normalizeAccent(accChoice.replace(/^Auto.*/i, '').split(' ')[0])
       }
       if (!gender) {
-        const genChoice = await pick('7. Voice gender?', ['Female', 'Male', 'Any'], 0)
-        gender = normalizeGender(genChoice)
+        const genChoice = await pick('7. Voice gender?', ['Auto (from vibe)', 'Female', 'Male', 'Any'], 0)
+        gender = normalizeGender(genChoice.replace(/^Auto.*/i, ''))
       }
       const pool = VOICES.filter((v) => (!accent || v.accent === accent) && (!gender || v.gender === gender))
       const finalPool = pool.length ? pool : VOICES
       console.log('\n8. Pick a voice:')
       finalPool.forEach((v, i) => console.log(`   ${i + 1}. ${v.name} (${v.gender}, ${v.accentLabel}) — ${v.label} · ${v.bestFor}`))
-      const a = await ask('Voice number or name', finalPool[0].name)
+      const defVoice = finalPool.find((v) => v.id === previewDir.voice) || finalPool[0]
+      const a = await ask('Voice number or name', defVoice.name)
       const n = parseInt(a, 10)
       voiceId = (!Number.isNaN(n) && finalPool[n - 1]) ? finalPool[n - 1].id : a
     }
   }
 
-  const theme = flags.theme || (nonInteractive ? 'editorial-light' : await pick('9. Visual theme?', ['editorial-light', 'clean-dark', 'warm-paper', 'forest-ink', 'slate-blue', 'none'], 0))
-  const frame = flags.frame || (nonInteractive ? 'clean' : await pick('10. Screen/video frame?', ['clean', 'none', 'minimal', 'browser'], 0))
-  const background = flags.background || flags.bg || (nonInteractive ? 'solid' : await pick('11. Background style?', ['solid', 'subtle-gradient', 'none'], 0))
-  const layout = flags.layout || (nonInteractive ? 'default' : await pick('12. Layout style?', ['default', 'split'], 0))
+  const themePick = flags.theme || (nonInteractive ? undefined : await pick('9. Visual theme?', [`Auto (${previewDir.name}: ${previewDir.theme})`, 'editorial-light', 'clean-dark', 'warm-paper', 'forest-ink', 'slate-blue', 'none'], 0))
+  const theme = flags.theme || (themePick && !/^Auto/i.test(themePick) ? themePick : undefined)
+  const framePick = flags.frame || (nonInteractive ? undefined : await pick('10. Screen/video frame?', [`Auto (${previewDir.name}: ${previewDir.frame})`, 'clean', 'none', 'minimal', 'browser', 'cinema', 'brutal', 'print', 'terminal'], 0))
+  const frame = flags.frame || (framePick && !/^Auto/i.test(framePick) ? framePick : undefined)
+  const bgPick = flags.background || flags.bg || (nonInteractive ? undefined : await pick('11. Background style?', [`Auto (${previewDir.name}: ${previewDir.background})`, 'solid', 'subtle-gradient', 'none'], 0))
+  const background = flags.background || flags.bg || (bgPick && !/^Auto/i.test(bgPick) ? bgPick : undefined)
+  const layoutPick = flags.layout || (nonInteractive ? undefined : await pick('12. Layout style?', [`Auto (${previewDir.name}: ${previewDir.layout})`, 'default', 'split'], 0))
+  const layout = flags.layout || (layoutPick && !/^Auto/i.test(layoutPick) ? layoutPick : undefined)
   const tone = flags.tone || (nonInteractive ? 'energetic and friendly' : await pick('13. Tone?', ['energetic and friendly', 'calm expert', 'funny and fast', 'dramatic storyteller', 'motivational coach']))
   const goal = flags.goal || (nonInteractive ? 'Get more followers' : await pick('14. Goal?', ['Get more followers', 'Make people save the video', 'Get shares / sends', 'Drive comments', 'Sell something']))
-  const captionStyle = flags.captionStyle || flags.captions || 'clean'
+  const captionStyle = flags.captionStyle || flags.captions || undefined
 
   const spec = {
     idea, audience, platform, format, lengthSec, mode,
     voice: voiceId, accent, gender,
+    vibe: vibeInput, seed: flags.seed,
     theme, frame, background, layout,
     tone, goal, captionStyle,
-    music: flags.music || 'off',
+    music: flags.music || undefined,
     badge: flags.badge === 'true',
     emojis: flags.emojis === 'true',
     photos: flags.photos === 'true',
     voiceover: flags.voiceover || 'auto',
   }
   applyRenderFlags(spec, flags)
+  console.log(`\n🎨 Creative direction: ${previewDir.name} — ${previewDir.tagline} (${previewDir.music} @ ${previewDir.bpm} BPM)`)
   console.log('\n— Your spec —')
   console.log(JSON.stringify(spec, null, 2))
   if (!flags.yes) {
@@ -199,14 +225,25 @@ async function interactiveSpec(flags) {
 }
 
 async function buildOutputs(spec, outDir) {
-  const voice = resolveVoice(spec.voice, { accent: spec.accent, gender: spec.gender })
-  const theme = spec.theme || 'editorial-light'
-  const background = spec.background || 'solid'
-  const captionStyle = spec.captionStyle || 'clean'
-  const music = spec.music || 'off'
+  const mode = String(spec.mode || (spec.url ? 'launch' : 'short')).toLowerCase()
+  const dir = resolveDirection(spec.vibe || spec.direction || 'auto', { idea: spec.idea || '', seed: spec.seed })
+  const explicitVoice = spec.voice && String(spec.voice).toLowerCase() !== 'auto'
+  let voice
+  if (explicitVoice) {
+    voice = resolveVoice(spec.voice, { accent: spec.accent, gender: spec.gender })
+  } else if (spec.accent || spec.gender) {
+    const dv = VOICES.find((v) => v.id === dir.voice)
+    const match = dv && (!spec.accent || dv.accent === spec.accent) && (!spec.gender || dv.gender === spec.gender)
+    voice = match ? dv : resolveVoice('auto', { accent: spec.accent, gender: spec.gender })
+  } else {
+    voice = resolveVoice(dir.voice)
+  }
+  const theme = spec.theme && spec.theme !== 'auto' ? spec.theme : dir.theme
+  const background = spec.background && spec.background !== 'auto' ? spec.background : dir.background
+  const captionStyle = spec.captionStyle && spec.captionStyle !== 'auto' ? spec.captionStyle : dir.captionStyle
+  const music = spec.music && spec.music !== 'auto' ? spec.music : dir.music
   const badge = Boolean(spec.badge)
   const emojis = Boolean(spec.emojis)
-  const mode = String(spec.mode || (spec.url ? 'launch' : 'short')).toLowerCase()
   const brief = {
     idea: spec.idea, audience: spec.audience || 'general audience',
     platform: spec.platform || 'YouTube Shorts',
@@ -219,13 +256,21 @@ async function buildOutputs(spec, outDir) {
   const format = normalizeFormat(spec.format)
   const quality = resolveQuality(spec.quality)
   const fps = Number(spec.fps) === 60 ? 60 : 30
-  const bpm = Math.max(60, Math.min(200, Number(spec.bpm) || 120))
+  const bpm = Math.max(60, Math.min(200, Number(spec.bpm) || dir.bpm))
   const snapToBeat = Boolean(spec.snapToBeat)
-  const defaultLayout = (mode === 'launch' || mode === 'hackathon') && format === '16:9' && spec.url ? 'split' : 'default'
-  const layout = spec.layout || defaultLayout
-  const defaultFrame = mode === 'tutorial' ? 'none' : 'clean'
-  const frame = spec.frame || defaultFrame
+  const layout = spec.layout && spec.layout !== 'auto' ? spec.layout : (dir.layout || 'default')
+  const frame = spec.frame && spec.frame !== 'auto' ? spec.frame : dir.frame
   const rate = voice.rate
+  const design = {
+    id: dir.id, name: dir.name, tagline: dir.tagline,
+    displayFont: dir.displayFont, displayWeight: dir.displayWeight,
+    bodyFont: dir.bodyFont, bodyWeight: dir.bodyWeight,
+    monoFont: dir.monoFont, displayTracking: dir.displayTracking,
+    uppercase: dir.uppercase, titleAlign: dir.titleAlign,
+    cardStyle: dir.cardStyle, decoration: dir.decoration,
+    transition: dir.transition, seed: dir.seed,
+  }
+  console.log(`\n🎨 Creative direction: ${dir.name} — ${dir.tagline} (${dir.id} · voice ${voice.name} · ${music} @ ${bpm} BPM)`)
 
   console.log('\n🧭 Building plan…')
   const plan = generatePlan(brief)
@@ -347,6 +392,9 @@ async function buildOutputs(spec, outDir) {
     background,
     captionStyle,
     music,
+    vibe: dir.id,
+    vibeName: dir.name,
+    musicSeed: dir.seed,
     badge,
     emojis,
     voiceover: voMode,
@@ -427,6 +475,7 @@ async function buildOutputs(spec, outDir) {
       captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, bpm, snapToBeat, layout,
       quality, fps, logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
+      design, defaultTransition: dir.transition, musicSeed: dir.seed,
       outMp4, outPreview, outThumbnail,
       onProgress: (pct) => {
         if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
@@ -443,6 +492,7 @@ async function buildOutputs(spec, outDir) {
       quality, fps, screenStartOffset,
       logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
+      design, defaultTransition: dir.transition, musicSeed: dir.seed,
       outVideo: outWebm, outPreview, outThumbnail,
       onProgress: (pct) => {
         if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
@@ -480,8 +530,8 @@ async function buildOutputs(spec, outDir) {
   }
   console.log('\n✅ Done! Output in:', resolve(outDir))
   for (const [f, sz] of Object.entries(files)) console.log(`   ${f.padEnd(16)} ${sz ? (sz / 1024).toFixed(1) + ' KB' : 'MISSING!'}`)
-  console.log(`\nScore ${score.overall}/100 · ≈${score.estSeconds}s · Voice: ${voice.name} (${voice.gender}, ${voice.accentLabel}) · Format: ${format} · Theme: ${theme} · Frame: ${frame} · 🎙️ ${voiceNote}`)
-  return { outDir, score, files, eval: evalRes, spec: { ...brief, format, voice: voice.id, theme, frame, background } }
+  console.log(`\nScore ${score.overall}/100 · ≈${score.estSeconds}s · Voice: ${voice.name} (${voice.gender}, ${voice.accentLabel}) · Format: ${format} · Vibe: ${dir.name} · Theme: ${theme} · Frame: ${frame} · 🎙️ ${voiceNote}`)
+  return { outDir, score, files, eval: evalRes, spec: { ...brief, format, voice: voice.id, vibe: dir.id, theme, frame, background } }
 }
 
 function execAsync(cmd, args, cwd) {
@@ -577,6 +627,11 @@ async function main() {
       console.log(`    Config: mode=${d.mode} · layout=${d.layout} · transition=${d.transition} · music=${d.music} (${d.bpm} BPM)`)
       console.log(`    Flow: ${d.outline}\n`)
     })
+    console.log('🎨 Full creative direction library (--vibe, "auto" picks one per idea):\n')
+    DIRECTIONS.forEach((d) => {
+      console.log(`  ${d.id.padEnd(18)} ${d.name.padEnd(18)} ${d.tagline}`)
+      console.log(`  ${''.padEnd(18)} theme=${d.theme} · frame=${d.frame} · background=${d.background} · captions=${d.captionStyle} · voice=${d.voice} · music=${d.music} (${d.bpm} BPM)`)
+    })
     return
   }
 
@@ -656,18 +711,20 @@ async function main() {
       lengthSec: Number(flags.length || flags.lengthSec) || 30,
       mode: demoMode,
       voice: flags.voice || 'auto',
-      accent: flags.accent || 'in',
+      accent: flags.accent || '',
       gender: flags.gender || '',
-      theme: flags.theme || 'editorial-light',
-      frame: flags.frame || (demoMode === 'tutorial' ? 'none' : 'clean'),
-      background: flags.background || flags.bg || 'solid',
-      layout: flags.layout || ((demoMode === 'launch' || demoMode === 'hackathon') ? 'split' : 'default'),
+      vibe: flags.vibe || flags.direction || 'auto',
+      seed: flags.seed,
+      theme: flags.theme || undefined,
+      frame: flags.frame || undefined,
+      background: flags.background || flags.bg || undefined,
+      layout: flags.layout || undefined,
       quality: flags.quality || '720p',
       fps: Number(flags.fps) || 30,
       tone: flags.tone || 'energetic and friendly',
       goal: flags.goal || 'Get more followers',
-      captionStyle: flags.captionStyle || flags.captions || 'clean',
-      music: flags.music || 'off',
+      captionStyle: flags.captionStyle || flags.captions || undefined,
+      music: flags.music || undefined,
       badge: flags.badge === 'true',
       emojis: flags.emojis === 'true',
       voiceover: flags.voiceover || 'auto',
@@ -675,7 +732,7 @@ async function main() {
       url,
       cmd: cmdLine,
       cwd,
-      bpm: Number(flags.bpm) || 120,
+      bpm: flags.bpm !== undefined ? Number(flags.bpm) : undefined,
       snapToBeat: flagTrue(flags, 'snap-beat'),
       customTheme: undefined,
       logo: flags.logo || undefined,
@@ -707,13 +764,20 @@ async function main() {
   console.log(`Vidsmith CLI engine (terminal-only, zero dashboard)
 
 Usage:
-  node cli.js create [--idea "..."] [--format 16:9|9:16|1:1|landscape|portrait|square] [--accent in|us|uk] [--gender male|female] [--voice priya] [--theme editorial-light|clean-dark|warm-paper|forest-ink|slate-blue|custom|none] [--frame clean|none|minimal|browser] [--bg solid|subtle-gradient|none] [--yes] [--all-formats] [--out DIR]
-  node cli.js demo (--url http://localhost:5173 | --repo <github-url>) [--cmd "npm run dev"] [--install] [--idea "..."] [--mode launch|hackathon|tutorial|walkthrough] [--format 16:9] [--all-formats] [--cwd DIR] [--out DIR]
-  node cli.js run spec.json [--out DIR] [--all-formats]
+  node cli.js create [--idea "..."] [--format 16:9|9:16|1:1|landscape|portrait|square] [--vibe auto|<id>|random] [--seed X] [--accent in|us|uk] [--gender male|female] [--voice priya] [--theme editorial-light|clean-dark|warm-paper|forest-ink|slate-blue|custom|none] [--frame clean|none|minimal|browser|cinema|brutal|print|terminal] [--bg solid|subtle-gradient|paper|stripes|dots|scanlines|blueprint|gradient-mesh|vignette|sunburst|blocks|none] [--yes] [--all-formats] [--out DIR]
+  node cli.js demo (--url http://localhost:5173 | --repo <github-url>) [--cmd "npm run dev"] [--install] [--idea "..."] [--mode launch|hackathon|tutorial|walkthrough] [--format 16:9] [--vibe auto|<id>|random] [--seed X] [--all-formats] [--cwd DIR] [--out DIR]
+  node cli.js run spec.json [--vibe auto|<id>|random] [--out DIR] [--all-formats]
   node cli.js eval <output-dir>
   node cli.js review <output-dir>
   node cli.js voices
   node cli.js pitch --idea "..."
+
+Creative direction:
+  --vibe auto               pick a full visual + audio identity from the idea (default)
+  --vibe <id>|random        force a direction, or pick randomly; --seed makes it repeatable
+  Run "node cli.js pitch --idea \\"your idea\\"" to list every direction and its palette,
+  typography, frame, background, captions, voice, and music style.
+  ${DIRECTIONS.map((d) => `${d.id} (${d.music})`).join(', ')}
 
 Render flags (create/demo/run):
   --mp4 | --no-mp4          force or disable H.264/AAC MP4 export
@@ -722,20 +786,22 @@ Render flags (create/demo/run):
   --quality 720p|1080p      output resolution
   --fps 30|60               frame rate
   --bpm 120 --snap-beat     music tempo and beat-snapped scene timing
-  --music off|ambient|beat  procedural music bed
+  --music ${MUSIC_STYLES.join('|')}
+                            procedural music bed
   --musicTrack FILE         custom audio track
   --logo FILE               watermark image
   --voiceover auto|edge|piper|kokoro|sapi|elevenlabs|off
                             voice backend (default: auto)
-  --captionStyle bold|clean|neon|minimal|none
+  --captionStyle bold|clean|neon|minimal|boxed|none
+  --theme, --frame, --bg, --layout   override only the parts you want; the rest follow --vibe
   --displayUrl TEXT         browser chrome address shown in demo scenes
   --cwd DIR                 working directory for --cmd and capture steps
   --elevenlabs-key KEY      ElevenLabs API key (or ELEVENLABS_API_KEY)
 
 Spec JSON keys: idea, audience, platform, format, lengthSec, voice, accent,
-gender, theme, customTheme, background, frame, captionStyle, music, badge,
-emojis, photos, voiceover, url, cmd, steps, scenes, quality, fps, snapToBeat,
-bpm, logo, musicTrack, mp4, deterministic, displayUrl, cwd.`)
+gender, vibe, seed, theme, customTheme, background, frame, captionStyle, music,
+badge, emojis, photos, voiceover, url, cmd, steps, scenes, quality, fps,
+snapToBeat, bpm, logo, musicTrack, mp4, deterministic, displayUrl, cwd.`)
   closeRl()
 }
 

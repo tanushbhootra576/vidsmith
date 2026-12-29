@@ -27,7 +27,7 @@ All four should pass. If your change touches `engine/`, copy the changed file in
 ## Good first contributions
 
 - A new offline script template or theme in `engine/brain.js` and `src/lib/viral.ts`
-- New captions styles or transition cards in `engine/render.js`
+- A new creative direction in `engine/direction.js`, music style in `engine/edit.js` + `engine/render.js`, or backdrop/card style in `engine/render.js`
 - Studio UX improvements in `src/App.tsx` or accessibility fixes in `src/LandingPage.tsx`
 - Documentation, examples, or a bug report with a minimal spec that reproduces the issue
 

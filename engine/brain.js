@@ -8,6 +8,16 @@ export const THEMES = [
   { id: 'forest-ink', name: 'Forest Ink', bg: '#0f241c', fg: '#eef5f0', accent: '#34d399', muted: '#89a799', surface: '#153026', border: 'rgba(238,245,240,0.14)' },
   { id: 'slate-blue', name: 'Slate Blue', bg: '#0f172a', fg: '#f8fafc', accent: '#38bdf8', muted: '#94a3b8', surface: '#1e293b', border: 'rgba(248,250,252,0.14)' },
   { id: 'charcoal', name: 'Charcoal', bg: '#16161c', fg: '#f4f4f5', accent: '#e4e4e7', muted: '#8b8b96', surface: '#1e1e26', border: 'rgba(255,255,255,0.12)' },
+  { id: 'ink-paper', name: 'Ink Paper', bg: '#f2ede3', fg: '#171512', accent: '#c63c1f', muted: '#6d665b', surface: '#fbf8f1', border: 'rgba(23,21,18,0.16)' },
+  { id: 'brutal-signal', name: 'Brutal Signal', bg: '#f4f0e6', fg: '#0c0c0c', accent: '#ff4d00', muted: '#4a463f', surface: '#fffdf7', border: 'rgba(12,12,12,0.9)' },
+  { id: 'midnight-phosphor', name: 'Midnight Phosphor', bg: '#07100c', fg: '#d8ffe0', accent: '#45f08a', muted: '#7fa88c', surface: '#0d1a13', border: 'rgba(69,240,138,0.28)' },
+  { id: 'swiss-red', name: 'Swiss Red', bg: '#f7f7f4', fg: '#101010', accent: '#e1261c', muted: '#6b6b6b', surface: '#ffffff', border: 'rgba(16,16,16,0.18)' },
+  { id: 'neon-dusk', name: 'Neon Dusk', bg: '#0d081b', fg: '#f4edff', accent: '#ff4fd8', muted: '#a79bc4', surface: '#1a1233', border: 'rgba(255,79,216,0.3)' },
+  { id: 'warm-zine', name: 'Warm Zine', bg: '#efe3cc', fg: '#2a2015', accent: '#0f766e', muted: '#7a6a56', surface: '#fbf4e3', border: 'rgba(42,32,21,0.18)' },
+  { id: 'deep-blueprint', name: 'Deep Blueprint', bg: '#081826', fg: '#d9f3ff', accent: '#34d3c8', muted: '#7fa3b8', surface: '#0d2435', border: 'rgba(217,243,255,0.2)' },
+  { id: 'solar-plum', name: 'Solar Plum', bg: '#180d12', fg: '#ffeeda', accent: '#ff9f1c', muted: '#b79a8f', surface: '#24141b', border: 'rgba(255,238,218,0.18)' },
+  { id: 'mono-cinema', name: 'Mono Cinema', bg: '#0b0b0c', fg: '#f5f2ea', accent: '#e8c547', muted: '#a6a29a', surface: '#151518', border: 'rgba(245,242,234,0.18)' },
+  { id: 'cobalt-cream', name: 'Cobalt Cream', bg: '#e8f1f8', fg: '#10233b', accent: '#ff5a36', muted: '#5f7286', surface: '#ffffff', border: 'rgba(16,35,59,0.16)' },
   { id: 'none', name: 'None (Raw)', bg: '#000000', fg: '#ffffff', accent: '#ffffff', muted: '#a1a1aa', surface: '#000000', border: 'transparent' },
 ]
 export const themeById = (id, custom) => {

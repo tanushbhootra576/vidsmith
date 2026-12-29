@@ -53,10 +53,11 @@ No required API keys. No cloud upload. Everything runs locally on your machine.
 - **One command from idea to MP4** — script, voice, visuals, captions, music, mastering, and QA.
 - **Real capture, not mockups** — launch a local dev server or shallow-clone a public repo, then record the actual UI with Playwright.
 - **Frame-stepped deterministic renderer** — every frame is composed at exact integer timing; no dropped frames or screen-recorder jitter.
+- **Ten creative directions, picked per idea** — each video gets its own palette, typography, card/frame language, backdrop, captions, transition, music style, tempo, and default voice. Different ideas do not share one template.
 - **Five rich visual card types** — `terminal`, `diagram`, `stat`, `compare`, and `text-mask` for videos that don't need a screen recording.
 - **Four storytelling modes** — `hackathon`, `launch`, `tutorial`, and `walkthrough`, each with its own scene structure and pacing.
 - **Ten voices across Indian, US, and UK English** — male and female neural voices, with offline fallbacks.
-- **Audio that is ready to publish** — procedural or custom music bed mixed with voiceover and normalized to `-14 LUFS` / `-1 dBTP`.
+- **Audio that is ready to publish** — seven seeded procedural music styles or a custom music bed, mixed with voiceover and normalized to `-14 LUFS` / `-1 dBTP`.
 - **Web Studio included** — plan scripts, preview visuals, pick voices, and export a CLI-ready spec in the browser.
 - **Agent skill included** — install `vidsmith-video` so your coding agent can plan and render videos for you.
 - **Zero-config extras** — SRT captions, posting pack, HTML player, embed snippet, thumbnails, and a `-14 LUFS` loudness report.
@@ -93,10 +94,8 @@ python -m pip install edge-tts imageio-ffmpeg
 npm run video -- create --yes \
   --idea "5 terminal shortcuts that save hours" \
   --format landscape \
-  --accent in --gender female \
-  --theme clean-dark \
+  --vibe auto \
   --quality 1080p --fps 30 \
-  --music ambient \
   --out vidsmith-output/shortcuts
 ```
 
@@ -137,7 +136,7 @@ npm run video -- create --yes \
 ```bash
 npm run video -- review vidsmith-output/tutorial   # local click-to-edit studio + background re-render
 npm run video -- eval vidsmith-output/tutorial     # streams, loudness, pace, continuity report
-npm run video -- pitch --idea "Your product"       # three creative directions before you commit
+npm run video -- pitch --idea "Your product"       # three story modes + the full vibe library
 npm run video -- voices                            # every voice ID and neural mapping
 ```
 
@@ -199,6 +198,35 @@ Mix **rich visual cards** directly into `spec.json` when there is no UI to recor
 
 ---
 
+## Creative directions
+
+Every run resolves a **vibe** — a complete visual and audio identity — from the idea:
+
+```bash
+npm run video -- create --yes --idea "your idea"          # --vibe auto (default): deterministic per idea
+npm run video -- create --yes --idea "your idea" --vibe brutal-poster
+npm run video -- create --yes --idea "your idea" --vibe random --seed 7
+```
+
+Different ideas hash to different directions automatically, so a launch for one project does not look or sound like another. The same idea, vibe, and seed always reproduce the same result. `--vibe <id>` forces a direction; individual `--theme`, `--frame`, `--bg`, `--layout`, `--captionStyle`, `--music`, `--bpm`, or voice flags override only those fields.
+
+| Vibe | Theme | Frame | Background | Captions | Music (BPM) | Voice |
+|---|---|---|---|---|---|---|
+| `ink-editorial` | `ink-paper` | `clean` | `paper` | `clean` | lofi (84) | `hollie` |
+| `brutal-poster` | `brutal-signal` | `brutal` | `stripes` | `bold` | beat (124) | `kabir` |
+| `midnight-terminal` | `midnight-phosphor` | `terminal` | `scanlines` | `minimal` | chiptune (132) | `ryan` |
+| `swiss-modern` | `swiss-red` | `minimal` | `blueprint` | `boxed` | pulse (116) | `oliver` |
+| `neon-dusk` | `neon-dusk` | `cinema` | `gradient-mesh` | `neon` | pulse (112) | `zara` |
+| `warm-zine` | `warm-zine` | `print` | `dots` | `bold` | lofi (90) | `meera` |
+| `deep-blueprint` | `deep-blueprint` | `minimal` | `blueprint` | `minimal` | cinematic (76) | `vikram` |
+| `solar-cinema` | `solar-plum` | `cinema` | `sunburst` | `bold` | cinematic (92) | `aarav` |
+| `mono-noir` | `mono-cinema` | `cinema` | `vignette` | `clean` | ambient (70) | `emma` |
+| `cobalt-pop` | `cobalt-cream` | `clean` | `blocks` | `boxed` | uplift (122) | `priya` |
+
+Each direction also sets display/body/mono fonts, title tracking/casing, card styling, title decoration, a scene transition (`halftone`, `flash`, `zoom-morph`, `wipe`, `pan-slide`, `shutter`, `iris`, `glitch`), and a seeded music arrangement. `project.json` records the resolved direction, theme, frame, background, captions, music, BPM, and voice.
+
+---
+
 ## Voices
 
 Select a voice by ID (`--voice priya`), or by accent and gender (`--accent in|us|uk --gender male|female`):
@@ -218,9 +246,9 @@ Select a voice by ID (`--voice priya`), or by accent and gender (`--accent in|us
 ## CLI reference
 
 ```text
-node engine/cli.js create  --idea "..." [--yes] [render flags]
-node engine/cli.js demo    --repo <github-url> | --url <app-url> [--cmd "..."] [--mode launch|hackathon|tutorial|walkthrough]
-node engine/cli.js run     spec.json [--out DIR] [--all-formats]
+node engine/cli.js create  --idea "..." [--vibe auto|<id>|random] [--seed X] [--yes] [render flags]
+node engine/cli.js demo    --repo <github-url> | --url <app-url> [--cmd "..."] [--mode launch|hackathon|tutorial|walkthrough] [--vibe auto|<id>|random]
+node engine/cli.js run     spec.json [--vibe auto|<id>|random] [--out DIR] [--all-formats]
 node engine/cli.js review  <output-dir>
 node engine/cli.js eval    <output-dir>
 node engine/cli.js pitch   --idea "..."
@@ -234,11 +262,13 @@ node engine/cli.js voices
 | `--format` | `16:9`, `9:16`, `1:1` (or `portrait` / `landscape` / `square`) | Single output ratio |
 | `--all-formats` | flag | Render all three ratios from one spec |
 | `--quality` / `--fps` | `720p`, `1080p` / `30`, `60` | Output resolution and frame rate |
-| `--theme` | `editorial-light`, `clean-dark`, `warm-paper`, `forest-ink`, `slate-blue`, `custom`, `none` | Built-in or custom palette |
-| `--frame` | `clean`, `none`, `minimal`, `browser` | Screen-capture framing |
-| `--bg` | `solid`, `subtle-gradient`, `none` | Background treatment |
-| `--captionStyle` | `clean`, `bold`, `neon`, `minimal`, `none` | Burned-in caption style |
-| `--music` | `off`, `ambient`, `beat` | Procedural music bed |
+| `--vibe` | `auto` (default), `random`, or a direction ID | Full visual + audio direction; `--vibe auto` picks per idea |
+| `--seed` | value | Repeatable pick for `--vibe random` and seeded music key/progression |
+| `--theme` | built-in theme IDs, `custom`, `none` | Override the vibe's palette (`editorial-light`, `clean-dark`, `warm-paper`, `forest-ink`, `slate-blue`, `ink-paper`, `brutal-signal`, `midnight-phosphor`, `swiss-red`, `neon-dusk`, `deep-blueprint`, `solar-plum`, `mono-cinema`, `cobalt-cream`) |
+| `--frame` | `clean`, `none`, `minimal`, `browser`, `cinema`, `brutal`, `print`, `terminal` | Override screen-capture framing |
+| `--bg` | `solid`, `subtle-gradient`, `paper`, `stripes`, `dots`, `scanlines`, `blueprint`, `gradient-mesh`, `vignette`, `sunburst`, `blocks`, `none` | Override background treatment |
+| `--captionStyle` | `clean`, `bold`, `neon`, `minimal`, `boxed`, `off`/`none` | Override burned-in caption style |
+| `--music` | `off`, `ambient`, `beat`, `lofi`, `pulse`, `cinematic`, `chiptune`, `uplift` | Override procedural music style |
 | `--bpm`, `--snap-beat` | number, flag | Tempo and beat-aligned timing |
 | `--voiceover` | `auto`, `edge`, `sapi`, `piper`, `kokoro`, `elevenlabs`, `off` | Voice backend |
 | `--logo` | path | Watermark image |
@@ -257,6 +287,7 @@ node engine/cli.js voices
   "format": "16:9",
   "quality": "1080p",
   "fps": 30,
+  "vibe": "auto",
   "layout": "split",
   "voice": "aarav",
   "theme": "custom",
@@ -310,6 +341,8 @@ node engine/cli.js voices
 
 Run it with `npm run video -- run spec.json --out vidsmith-output/acme`.
 
+Any visual or audio field you leave out (`theme`, `frame`, `background`, `layout`, `captionStyle`, `music`, `bpm`, `voice`) follows the resolved `vibe`; the fields above show explicit overrides. `project.json` stores the resolved values.
+
 </details>
 
 ---
@@ -359,7 +392,7 @@ Then ask:
 ## Development
 
 ```bash
-npm test          # engine unit + sync tests (22 tests)
+npm test          # engine unit + sync tests (24 tests)
 npx tsc -b        # typecheck the web studio
 npm run lint      # oxlint
 npm run build     # production build of the web studio

@@ -20,7 +20,8 @@ cp vidsmith-output/vidsmith-demo/thumbnail.png public/demo/poster.png
 - Format: 16:9, 1280×720, 30 fps
 - Duration: ~41 seconds
 - Voice: Zara (US English, neural `edge-tts`)
-- Theme: Vidsmith Ink (custom dark palette)
+- Theme: Vidsmith Ink (custom dark palette override)
 - Music: synthesized ambient bed
+- Creative direction: `vibe: "auto"` resolves from the idea (`midnight-terminal` currently); the explicit theme/frame/background/captions/music in `spec.json` override the direction defaults
 - Audio master: -14 LUFS / -1 dBTP (`eval.json` in the output folder)
 - Visual cards: `text-mask`, `terminal`, `diagram`, `stat`, `compare`

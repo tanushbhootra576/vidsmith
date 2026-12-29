@@ -13,7 +13,8 @@ import { inspectRepoForSpec, loadDataUri, parseArgs } from '../cli.js'
 import { buildReviewHtml } from '../review.js'
 import { captureTerminalCommands } from '../capture.js'
 import { getCachedVoice, hashSceneKey, saveCachedVoice } from '../cache.js'
-import { LOUDNORM_FILTER, hasAudioStream } from '../edit.js'
+import { LOUDNORM_FILTER, MUSIC_STYLES, hasAudioStream, synthesizeMusicWav } from '../edit.js'
+import { DIRECTIONS, resolveDirection } from '../direction.js'
 
 test('resolveVoice selects Indian, US, and UK male/female voices', () => {
   const inMale = resolveVoice('auto', { accent: 'in', gender: 'male' })
@@ -177,6 +178,66 @@ test('generateDirections returns 3 distinct creative video directions', () => {
   assert.ok(dirs.every((d) => d.hook && d.outline && d.transition))
 })
 
+test('resolveDirection maps ideas to distinct, complete and reproducible identities', () => {
+  const ids = new Set(DIRECTIONS.map((d) => d.id))
+  assert.equal(ids.size, 10)
+  for (const d of DIRECTIONS) {
+    for (const field of ['theme', 'voice', 'captionStyle', 'frame', 'background', 'layout', 'music', 'bpm', 'transition', 'cardStyle', 'decoration', 'displayFont', 'bodyFont', 'monoFont']) {
+      assert.ok(d[field] !== undefined && d[field] !== '', `${d.id} missing ${field}`)
+    }
+  }
+
+  const ideas = [
+    'inktrap — Linux kernel-level secret leak firewall and static scanner',
+    'Vidsmith — make video like you ship code',
+    '5 morning habits that make you productive',
+    'AcmeAPI Demo',
+    'My App — Hackathon Live Demo',
+    'Neon arcade rhythm game for phones',
+    'Botanical skincare routine for dry winters',
+    'Open-source database query planner in Rust',
+  ]
+  const picks = ideas.map((idea) => resolveDirection('auto', { idea }))
+  for (let i = 0; i < ideas.length; i++) {
+    const again = resolveDirection('auto', { idea: ideas[i] })
+    assert.equal(again.id, picks[i].id)
+    assert.equal(again.seed, picks[i].seed)
+  }
+  assert.ok(new Set(picks.map((d) => d.id)).size >= 4, 'Sample ideas should spread across directions')
+  assert.ok(new Set(picks.map((d) => d.music)).size >= 2, 'Sample ideas should vary music style')
+  assert.ok(new Set(picks.map((d) => d.theme)).size >= 3, 'Sample ideas should vary themes')
+
+  const forced = resolveDirection('midnight-terminal', { idea: 'anything at all' })
+  assert.equal(forced.id, 'midnight-terminal')
+  assert.equal(forced.music, 'chiptune')
+  assert.equal(resolveDirection('mono-noir', { idea: 'anything at all' }).id, 'mono-noir')
+
+  const r1 = resolveDirection('random', { seed: '42' })
+  const r2 = resolveDirection('random', { seed: '42' })
+  assert.equal(r1.id, r2.id)
+  assert.equal(r1.seed, r2.seed)
+  assert.notEqual(resolveDirection('auto', { idea: 'same idea', seed: '1' }).seed, resolveDirection('auto', { idea: 'same idea', seed: '2' }).seed)
+  assert.ok(ids.has(resolveDirection('not-a-real-vibe', { idea: 'fallback' }).id))
+})
+
+test('synthesizeMusicWav produces distinct seeded beds per music style', () => {
+  assert.deepEqual(MUSIC_STYLES, ['off', 'ambient', 'beat', 'lofi', 'pulse', 'cinematic', 'chiptune', 'uplift'])
+  assert.equal(synthesizeMusicWav({ music: 'off', durationSec: 3 }), null)
+  const seen = new Set()
+  for (const style of MUSIC_STYLES.filter((s) => s !== 'off')) {
+    const buf = synthesizeMusicWav({ music: style, bpm: 110, durationSec: 3, sceneOffsets: [0, 1.5], seed: 12345 })
+    assert.ok(Buffer.isBuffer(buf) && buf.length > 1000, `${style} should return a WAV buffer`)
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF')
+    const again = synthesizeMusicWav({ music: style, bpm: 110, durationSec: 3, sceneOffsets: [0, 1.5], seed: 12345 })
+    assert.ok(buf.equals(again), `${style} should be deterministic for the same seed`)
+    seen.add(buf.toString('base64').slice(0, 1024))
+  }
+  assert.equal(seen.size, MUSIC_STYLES.length - 1, 'Every music style should sound distinct')
+  const a = synthesizeMusicWav({ music: 'lofi', bpm: 84, durationSec: 3, seed: 1 })
+  const b = synthesizeMusicWav({ music: 'lofi', bpm: 84, durationSec: 3, seed: 2 })
+  assert.equal(a.equals(b), false, 'Different seeds should vary the same style')
+})
+
 test('parseVttCues parses WebVTT timestamps and buildSrt uses exact cues', () => {
   const vtt = 'WEBVTT\n\n00:00:00.100 --> 00:00:01.250\nHello world\n\n00:00:01.250 --> 00:00:02.400\nfrom Vidsmith'
   const cues = parseVttCues(vtt)
@@ -254,7 +315,7 @@ test('skill and release engine copies stay synchronized with source', async () =
   assert.equal(skillOpenCode, skillMain)
   assert.equal(skillRelease, skillMain)
 
-  const engineFiles = ['cli.js', 'brain.js', 'cache.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'review.js', 'edit.js', 'eval.js', 'package.json']
+  const engineFiles = ['cli.js', 'brain.js', 'direction.js', 'cache.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'review.js', 'edit.js', 'eval.js', 'package.json']
   for (const file of engineFiles) {
     const src = await readFile(join(root, 'engine', file), 'utf8')
     const rel = await readFile(join(root, 'release', 'vidsmith-skill-engine', 'engine', file), 'utf8')

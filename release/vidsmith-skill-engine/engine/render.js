@@ -58,6 +58,23 @@ function serveFile(filePath) {
   })
 }
 
+const DEFAULT_DESIGN = {
+  id: 'classic',
+  name: 'Classic',
+  displayFont: '"Segoe UI", system-ui, sans-serif',
+  displayWeight: 700,
+  bodyFont: '"Segoe UI", system-ui, sans-serif',
+  bodyWeight: 500,
+  monoFont: '"Consolas", "Courier New", monospace',
+  displayTracking: '0px',
+  uppercase: false,
+  titleAlign: 'left',
+  cardStyle: 'rounded',
+  decoration: 'rule',
+  transition: 'halftone',
+  seed: 0,
+}
+
 function pageHtml({
   scenes,
   format,
@@ -83,9 +100,13 @@ function pageHtml({
   screenStartOffset = 0,
   logoDataUrl = '',
   musicTrack = null,
+  design = null,
+  defaultTransition = '',
+  musicSeed = 0,
 }) {
   const [W, H] = videoSize(format, quality)
   const resolvedTheme = themeById(theme, customTheme)
+  const resolvedDesign = { ...DEFAULT_DESIGN, ...(design || {}) }
   const payload = JSON.stringify({
     scenes,
     W,
@@ -110,6 +131,9 @@ function pageHtml({
     screenStartOffset,
     logoDataUrl,
     musicTrack,
+    design: resolvedDesign,
+    defaultTransition: defaultTransition || resolvedDesign.transition || 'halftone',
+    musicSeed: Number(musicSeed) || 0,
     clips: clips.map((c) => ({ offset: c.offset, duration: c.duration || 0, cues: c.cues || [], b64: c.b64, mime: c.mime })),
   }).replace(/</g, '\\u003c')
 
@@ -128,6 +152,14 @@ function rrPath(ctx,x,y,w,h,r){if(r<=0){ctx.rect(x,y,w,h);return;}ctx.moveTo(x+r
 function rr(ctx,x,y,w,h,r){ctx.beginPath();rrPath(ctx,x,y,w,h,r);}
 function easeOut(t){return 1-Math.pow(1-Math.min(1,Math.max(0,t)),3);}
 function easeInOut(t){t=Math.min(1,Math.max(0,t));return t<0.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;}
+var D = CFG.design || {};
+function fam(kind){ return kind === 'mono' ? (D.monoFont || '"Consolas", "Courier New", monospace') : kind === 'body' ? (D.bodyFont || '"Segoe UI", system-ui, sans-serif') : (D.displayFont || '"Segoe UI", system-ui, sans-serif'); }
+function fontStr(size, weight, kind){ return (weight || 700) + ' ' + Math.max(8, Math.round(size)) + 'px ' + fam(kind); }
+function upperCopy(s){ return D.uppercase ? String(s || '').toUpperCase() : String(s || ''); }
+function setTracking(){ try { ctx.letterSpacing = D.displayTracking || '0px'; } catch(e) {} }
+function resetTracking(){ try { ctx.letterSpacing = '0px'; } catch(e) {} }
+function smallRadius(){ var cs = D.cardStyle || 'rounded'; return cs === 'sharp' || cs === 'brutal' ? 0 : cs === 'glass' ? 14 : cs === 'terminal' ? 4 : cs === 'editorial' ? 2 : 6; }
+function cardRadius(){ var cs = D.cardStyle || 'rounded'; return cs === 'sharp' || cs === 'brutal' ? 0 : cs === 'glass' ? 22 : cs === 'paper' ? 10 : cs === 'editorial' ? 3 : cs === 'terminal' ? 6 : 14; }
 function isDarkColor(hex){
   var c=String(hex||'').replace('#','');
   if(c.length===3)c=c[0]+c[0]+c[1]+c[1]+c[2]+c[2];
@@ -258,51 +290,87 @@ function activeCueFor(sceneIdx, local, dur, text, maxWords){
 }
 
 function drawCaption(chunkStr, activeWordIdx, theme, isLandscape){
-  if (!chunkStr || CFG.captionStyle === 'off' || CFG.captionStyle === 'none') return;
+  var cs = CFG.captionStyle || 'clean';
+  if (!chunkStr || cs === 'off' || cs === 'none') return;
   var words = chunkStr.split(/\\s+/).filter(Boolean);
   if (!words.length) return;
+  var capKind = (cs === 'bold' || cs === 'boxed') ? 'display' : 'body';
   var baseSize = Math.round(isLandscape ? CFG.H * 0.038 : CFG.W * 0.038);
-  var weight = CFG.captionStyle === 'bold' ? '800' : '600';
+  var weight = cs === 'bold' ? Math.max(700, Number(D.displayWeight) || 800)
+    : cs === 'boxed' ? Math.max(700, Number(D.displayWeight) || 700)
+      : 600;
   ctx.save();
-  ctx.font = weight + ' ' + baseSize + 'px "Segoe UI", system-ui, sans-serif';
-  var spaceW = ctx.measureText(' ').width * 1.15;
-  var widths = words.map(function(w){ return ctx.measureText(w).width; });
-  var totalW = widths.reduce(function(a,b){ return a + b; }, 0) + spaceW * Math.max(0, words.length - 1);
-  var padX = baseSize * 0.7;
-  var boxH = baseSize * 1.65;
+  resetTracking();
+  var fontSize = baseSize, spaceW = 0, widths = [], totalW = 0, padX = 0;
+  for (var attempt = 0; attempt < 5; attempt++) {
+    ctx.font = fontStr(fontSize, weight, capKind);
+    spaceW = ctx.measureText(' ').width * 1.15;
+    widths = words.map(function(w){ return ctx.measureText(w).width; });
+    totalW = widths.reduce(function(a,b){ return a + b; }, 0) + spaceW * Math.max(0, words.length - 1);
+    padX = fontSize * (cs === 'boxed' ? 0.85 : 0.7);
+    if (totalW + padX * 2 <= CFG.W * 0.92 || fontSize <= 12) break;
+    fontSize = Math.max(12, Math.floor(fontSize * 0.9));
+  }
+  var boxH = fontSize * 1.65;
   var boxY = CFG.H - (isLandscape ? CFG.H * 0.075 : CFG.H * 0.11);
+  var rad = (D.cardStyle === 'brutal' || D.cardStyle === 'sharp') ? 0 : (D.cardStyle === 'editorial' ? 3 : (cs === 'minimal' ? 4 : 10));
+  var accentInk = isDarkColor(theme.accent) ? '#ffffff' : '#0b0b0c';
 
-  if (CFG.captionStyle === 'clean') {
+  if (cs === 'clean') {
     ctx.fillStyle = 'rgba(15, 15, 18, 0.78)';
-    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, 8);
+    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, rad);
     ctx.fill();
-  } else if (CFG.captionStyle === 'minimal') {
+  } else if (cs === 'minimal') {
     ctx.fillStyle = 'rgba(15, 15, 18, 0.62)';
-    rr(ctx, CFG.W/2 - totalW/2 - padX*0.8, boxY - boxH*0.72, totalW + padX*1.6, boxH, 4);
+    rr(ctx, CFG.W/2 - totalW/2 - padX*0.8, boxY - boxH*0.72, totalW + padX*1.6, boxH, rad);
     ctx.fill();
-  } else if (CFG.captionStyle === 'neon') {
+  } else if (cs === 'boxed') {
+    ctx.fillStyle = theme.accent;
+    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, rad);
+    ctx.fill();
+    if (D.cardStyle === 'brutal') {
+      ctx.strokeStyle = theme.fg; ctx.lineWidth = 3; ctx.stroke();
+    }
+  } else if (cs === 'neon') {
+    ctx.fillStyle = 'rgba(8, 6, 18, 0.55)';
+    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, rad);
+    ctx.fill();
     ctx.shadowColor = theme.accent;
     ctx.shadowBlur = 16;
   } else {
     // bold
     ctx.fillStyle = 'rgba(14, 14, 18, 0.88)';
-    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, 10);
+    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, rad);
     ctx.fill();
   }
 
   var x = CFG.W/2 - totalW/2;
   ctx.textAlign = 'left';
+  ctx.font = fontStr(fontSize, weight, capKind);
   for (var i=0; i<words.length; i++){
     var isActive = (i === activeWordIdx);
-    if (isActive && CFG.captionStyle === 'bold') {
+    if (isActive && cs === 'bold') {
       ctx.fillStyle = theme.accent;
-      rr(ctx, x - 5, boxY - baseSize*0.82, widths[i] + 10, baseSize*1.08, 5);
+      rr(ctx, x - 5, boxY - fontSize*0.82, widths[i] + 10, fontSize*1.08, 5);
       ctx.fill();
+      ctx.fillStyle = accentInk;
+    } else if (isActive && cs === 'clean') {
       ctx.fillStyle = '#ffffff';
-    } else if (isActive && CFG.captionStyle === 'clean') {
-      ctx.fillStyle = '#ffffff';
+    } else if (cs === 'boxed') {
+      if (isActive) {
+        ctx.fillStyle = accentInk;
+        rr(ctx, x - 5, boxY - fontSize*0.82, widths[i] + 10, fontSize*1.08, 4);
+        ctx.fill();
+        ctx.fillStyle = theme.accent;
+      } else {
+        ctx.fillStyle = accentInk;
+      }
+    } else if (cs === 'neon') {
+      ctx.fillStyle = isActive ? '#ffffff' : theme.fg;
+    } else if (cs === 'minimal') {
+      ctx.fillStyle = isActive ? theme.accent : 'rgba(255,255,255,0.82)';
     } else {
-      ctx.fillStyle = CFG.captionStyle === 'clean' ? 'rgba(255,255,255,0.72)' : '#f4f4f5';
+      ctx.fillStyle = cs === 'clean' ? 'rgba(255,255,255,0.72)' : '#f4f4f5';
     }
     ctx.fillText(words[i], x, boxY);
     x += widths[i] + spaceW;
@@ -310,14 +378,25 @@ function drawCaption(chunkStr, activeWordIdx, theme, isLandscape){
   ctx.restore();
 }
 
+function seededRandom(seed){
+  var n = (seed || 0) >>> 0;
+  return function(){ n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
+}
+
 function drawBackdrop(theme){
-  if (CFG.background === 'none' || theme.id === 'none') {
+  var bg = CFG.background || 'solid';
+  if (bg === 'none' || theme.id === 'none') {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, CFG.W, CFG.H);
     return;
   }
-  if (CFG.background === 'subtle-gradient') {
-    var dark = isDarkColor(theme.bg);
+  ctx.fillStyle = theme.bg;
+  ctx.fillRect(0, 0, CFG.W, CFG.H);
+  var dark = isDarkColor(theme.bg);
+  var seed = CFG.musicSeed || 0;
+  var rnd = seededRandom(seed ^ 0x45d9f3b);
+
+  if (bg === 'subtle-gradient') {
     var g = ctx.createLinearGradient(0, 0, 0, CFG.H);
     g.addColorStop(0, theme.bg);
     g.addColorStop(1, dark ? '#09090b' : '#eae7df');
@@ -325,17 +404,181 @@ function drawBackdrop(theme){
     ctx.fillRect(0, 0, CFG.W, CFG.H);
     return;
   }
-  // Default: solid matte surface (no grid, no glow orb)
-  ctx.fillStyle = theme.bg;
-  ctx.fillRect(0, 0, CFG.W, CFG.H);
 
-  if (CFG.background === 'grid') {
+  if (bg === 'grid') {
     ctx.save();
-    ctx.strokeStyle = isDarkColor(theme.bg) ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.04)';
+    ctx.strokeStyle = dark ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.04)';
     ctx.lineWidth = 1;
     var step = 64;
     for (var gx=0; gx<CFG.W; gx+=step){ ctx.beginPath(); ctx.moveTo(gx,0); ctx.lineTo(gx,CFG.H); ctx.stroke(); }
     for (var gy=0; gy<CFG.H; gy+=step){ ctx.beginPath(); ctx.moveTo(0,gy); ctx.lineTo(CFG.W,gy); ctx.stroke(); }
+    ctx.restore();
+    return;
+  }
+
+  if (bg === 'paper') {
+    ctx.save();
+    ctx.fillStyle = theme.fg;
+    for (var i = 0; i < 260; i++) {
+      var px = rnd() * CFG.W, py = rnd() * CFG.H;
+      ctx.globalAlpha = 0.025 + rnd() * 0.045;
+      ctx.fillRect(px, py, 1 + rnd() * 2, 1 + rnd() * 2);
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
+    ctx.lineWidth = 1;
+    var fy = Math.round(CFG.H * 0.055);
+    ctx.beginPath(); ctx.moveTo(0, fy); ctx.lineTo(CFG.W, fy); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, CFG.H - fy); ctx.lineTo(CFG.W, CFG.H - fy); ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (bg === 'stripes') {
+    ctx.save();
+    var sw = Math.max(26, CFG.W * 0.022);
+    ctx.strokeStyle = theme.fg;
+    ctx.globalAlpha = 0.11;
+    ctx.lineWidth = Math.max(6, sw * 0.28);
+    for (var sx = -CFG.H; sx < CFG.W + CFG.H; sx += sw * 2) {
+      ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx + CFG.H * 0.55, CFG.H); ctx.stroke();
+    }
+    ctx.globalAlpha = 0.16;
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = Math.max(14, sw * 0.62);
+    var ax = -CFG.H * 0.3 + rnd() * 0.2 * CFG.W;
+    ctx.beginPath(); ctx.moveTo(ax, 0); ctx.lineTo(ax + CFG.H * 0.55, CFG.H); ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (bg === 'dots') {
+    ctx.save();
+    ctx.fillStyle = theme.fg;
+    var spacing = Math.max(22, Math.round(CFG.W * 0.026));
+    ctx.globalAlpha = 0.14;
+    for (var dy = spacing / 2; dy < CFG.H; dy += spacing) {
+      for (var dx = spacing / 2; dx < CFG.W; dx += spacing) {
+        ctx.beginPath(); ctx.arc(dx, dy, spacing * 0.075, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    return;
+  }
+
+  if (bg === 'scanlines') {
+    ctx.save();
+    ctx.fillStyle = theme.fg;
+    ctx.globalAlpha = dark ? 0.045 : 0.06;
+    for (var sy = 0; sy < CFG.H; sy += 4) ctx.fillRect(0, sy, CFG.W, 1);
+    ctx.globalAlpha = 1;
+    var sg = ctx.createLinearGradient(0, 0, 0, CFG.H);
+    sg.addColorStop(0, 'rgba(0,0,0,0.28)');
+    sg.addColorStop(0.5, 'rgba(0,0,0,0)');
+    sg.addColorStop(1, 'rgba(0,0,0,0.32)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, 0, CFG.W, CFG.H);
+    ctx.restore();
+    return;
+  }
+
+  if (bg === 'blueprint') {
+    ctx.save();
+    var fine = 32;
+    ctx.strokeStyle = theme.fg;
+    ctx.globalAlpha = 0.06;
+    ctx.lineWidth = 1;
+    for (var bx = 0; bx < CFG.W; bx += fine) { ctx.beginPath(); ctx.moveTo(bx, 0); ctx.lineTo(bx, CFG.H); ctx.stroke(); }
+    for (var by = 0; by < CFG.H; by += fine) { ctx.beginPath(); ctx.moveTo(0, by); ctx.lineTo(CFG.W, by); ctx.stroke(); }
+    ctx.globalAlpha = 0.13;
+    for (var mx = 0; mx < CFG.W; mx += fine * 4) { ctx.beginPath(); ctx.moveTo(mx, 0); ctx.lineTo(mx, CFG.H); ctx.stroke(); }
+    for (var my = 0; my < CFG.H; my += fine * 4) { ctx.beginPath(); ctx.moveTo(0, my); ctx.lineTo(CFG.W, my); ctx.stroke(); }
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 1.5;
+    var inset = Math.round(Math.min(CFG.W, CFG.H) * 0.035);
+    ctx.strokeRect(inset, inset, CFG.W - inset * 2, CFG.H - inset * 2);
+    var tick = 16;
+    ctx.beginPath();
+    ctx.moveTo(inset, inset + tick); ctx.lineTo(inset, inset); ctx.lineTo(inset + tick, inset);
+    ctx.moveTo(CFG.W - inset, CFG.H - inset - tick); ctx.lineTo(CFG.W - inset, CFG.H - inset); ctx.lineTo(CFG.W - inset - tick, CFG.H - inset);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (bg === 'gradient-mesh') {
+    ctx.save();
+    var blobs = [
+      { c: theme.accent, x: 0.12 + rnd() * 0.25, y: 0.12 + rnd() * 0.25, r: 0.62, a: 0.34 },
+      { c: theme.muted, x: 0.72 + rnd() * 0.2, y: 0.7 + rnd() * 0.2, r: 0.68, a: 0.24 },
+      { c: theme.fg, x: 0.5 + rnd() * 0.2, y: 0.05 + rnd() * 0.12, r: 0.45, a: 0.07 },
+    ];
+    for (var bi = 0; bi < blobs.length; bi++) {
+      var b = blobs[bi];
+      var cx = CFG.W * b.x, cy = CFG.H * b.y, rad = Math.max(CFG.W, CFG.H) * b.r;
+      var rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      ctx.globalAlpha = b.a;
+      rg.addColorStop(0, b.c);
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, CFG.W, CFG.H);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (bg === 'vignette') {
+    ctx.save();
+    var vg = ctx.createRadialGradient(CFG.W / 2, CFG.H / 2, Math.min(CFG.W, CFG.H) * 0.18, CFG.W / 2, CFG.H / 2, Math.hypot(CFG.W, CFG.H) * 0.62);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, dark ? 'rgba(0,0,0,0.62)' : 'rgba(0,0,0,0.2)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, CFG.W, CFG.H);
+    ctx.strokeStyle = theme.accent;
+    ctx.globalAlpha = 0.3;
+    ctx.lineWidth = 1;
+    var vi = Math.round(Math.min(CFG.W, CFG.H) * 0.04);
+    ctx.strokeRect(vi, vi, CFG.W - vi * 2, CFG.H - vi * 2);
+    ctx.restore();
+    return;
+  }
+
+  if (bg === 'sunburst') {
+    ctx.save();
+    var ox = rnd() > 0.5 ? CFG.W : 0;
+    var oy = CFG.H;
+    var rays = 28;
+    var maxR = Math.hypot(CFG.W, CFG.H) * 1.15;
+    for (var ri = 0; ri < rays; ri++) {
+      var a0 = (ri / rays) * Math.PI * 2 + 0.08;
+      var a1 = a0 + (Math.PI / rays) * 0.92;
+      ctx.fillStyle = ri % 3 === 0 ? theme.accent : theme.fg;
+      ctx.globalAlpha = ri % 3 === 0 ? 0.09 : 0.045;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.arc(ox, oy, maxR, a0, a1);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (bg === 'blocks') {
+    ctx.save();
+    var cols = [theme.accent, theme.muted, theme.fg];
+    for (var qi = 0; qi < 3; qi++) {
+      var bw = CFG.W * (0.16 + rnd() * 0.16);
+      var bh = CFG.H * (0.14 + rnd() * 0.22);
+      var qx = rnd() > 0.5 ? CFG.W - bw - CFG.W * 0.03 : CFG.W * 0.03;
+      var qy = qi === 2 ? CFG.H - bh - CFG.H * 0.05 : CFG.H * 0.04 + rnd() * CFG.H * 0.16;
+      ctx.globalAlpha = qi === 0 ? 0.16 : 0.09;
+      ctx.fillStyle = cols[qi];
+      ctx.fillRect(qx, qy, bw, bh);
+    }
+    ctx.globalAlpha = 1;
     ctx.restore();
   }
 }
@@ -422,73 +665,178 @@ function drawSpotlight(winX, winY, winW, winH, ox, oy, vw, vh, spot, accent){
   ctx.restore();
 }
 
+function drawTitleDecoration(kind, padX, y, fullW, center, theme, titleSize){
+  var accent = theme.accent, fg = theme.fg;
+  ctx.save();
+  if (kind === 'bars') {
+    var bw = 72, bx = center ? CFG.W / 2 - 58 : padX;
+    ctx.fillStyle = accent; ctx.fillRect(bx, y - 10, bw, 12);
+    ctx.fillStyle = fg; ctx.globalAlpha = 0.85;
+    ctx.fillRect(bx + bw + 8, y - 10, 16, 12);
+    ctx.fillRect(bx + bw + 30, y - 10, 8, 12);
+  } else if (kind === 'corner') {
+    ctx.strokeStyle = accent; ctx.lineWidth = 3;
+    var s = 28;
+    var positions = center ? [[CFG.W / 2 - 70, y - 26], [CFG.W / 2 + 42, y + 4]] : [[padX, y - 26], [padX + fullW - s, y - 26]];
+    positions.forEach(function(p, pi){
+      ctx.beginPath();
+      if (center && pi === 1) { ctx.moveTo(p[0], p[1] + s); ctx.lineTo(p[0] + s, p[1] + s); ctx.lineTo(p[0] + s, p[1]); }
+      else { ctx.moveTo(p[0], p[1] + s); ctx.lineTo(p[0], p[1]); ctx.lineTo(p[0] + s, p[1]); }
+      ctx.stroke();
+    });
+  } else if (kind === 'ticker') {
+    ctx.strokeStyle = fg; ctx.globalAlpha = 0.35; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, y - 26); ctx.lineTo(CFG.W, y - 26); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.fillStyle = accent;
+    ctx.fillRect(center ? CFG.W / 2 - 24 : padX, y - 12, 48, 6);
+  } else if (kind === 'sun') {
+    var cx = center ? CFG.W / 2 : padX + 40, cy = y + 8;
+    ctx.fillStyle = accent; ctx.globalAlpha = 0.2;
+    ctx.beginPath(); ctx.arc(cx, cy, titleSize * 1.05, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = accent; ctx.fillRect(center ? CFG.W / 2 - 24 : padX, y, 48, 4);
+  } else if (kind === 'dots') {
+    var dx = center ? CFG.W / 2 - 52 : padX;
+    ctx.fillStyle = accent;
+    for (var di = 0; di < 5; di++) { ctx.beginPath(); ctx.arc(dx + di * 26, y, di === 0 ? 7 : 4.5, 0, Math.PI * 2); ctx.fill(); }
+  } else if (kind === 'rule') {
+    ctx.fillStyle = accent;
+    ctx.fillRect(center ? CFG.W / 2 - 24 : padX, y, 48, 4);
+  }
+  ctx.restore();
+}
+
 function drawTitleCard(active, isOutro, local, theme, isLand){
   var anim = easeOut(Math.min(1, local * 2.4));
   ctx.save();
   ctx.globalAlpha = anim;
   var padX = isLand ? CFG.W * 0.11 : CFG.W * 0.09;
   var maxW = CFG.W - padX * 2;
-  var titleSize = isLand ? 50 : 54;
-
-  // Clean editorial left-aligned layout, no pill badge above H1
-  var mainCopy = isOutro ? active.text : (CFG.idea || active.text);
-  ctx.font = '700 ' + titleSize + 'px "Segoe UI", system-ui, sans-serif';
-  var titleLines = wrap(ctx, mainCopy, maxW).slice(0, 3);
-
-  ctx.font = '400 ' + (isLand ? 24 : 28) + 'px "Segoe UI", system-ui, sans-serif';
-  var subCopy = !isOutro ? active.text : (CFG.appUrl || '');
-  var subLines = subCopy ? wrap(ctx, subCopy, maxW * 0.88).slice(0, 2) : [];
-
-  var totalTextH = titleLines.length * titleSize * 1.2 + (subLines.length ? 28 + subLines.length * 36 : 0);
-  var startY = (CFG.H - totalTextH) / 2 + titleSize * 0.4;
-
-  // Single intentional accent rule (48x4px) + optional custom logo
-  if (logoImg) {
-    ctx.save();
-    rr(ctx, padX, startY - titleSize - 68, 48, 48, 10);
-    ctx.clip();
-    ctx.drawImage(logoImg, padX, startY - titleSize - 68, 48, 48);
-    ctx.restore();
-  }
-  ctx.fillStyle = theme.accent;
-  ctx.fillRect(padX, startY - titleSize - 20, 48, 4);
-
+  var titleSize = isLand ? 52 : 56;
   var isRawBlack = (CFG.background === 'none' || theme.id === 'none');
   var fgColor = (isRawBlack && isDarkColor(theme.fg)) ? '#ffffff' : theme.fg;
   var mutedColor = (isRawBlack && isDarkColor(theme.fg)) ? '#a1a1aa' : theme.muted;
+  var alignCenter = D.titleAlign === 'center';
+  var anchorX = alignCenter ? CFG.W / 2 : padX;
 
-  ctx.textAlign = 'left';
+  var mainCopy = upperCopy(isOutro ? active.text : (CFG.idea || active.text));
+  setTracking();
+  ctx.font = fontStr(titleSize, D.displayWeight || 700, 'display');
+  var titleLines = wrap(ctx, mainCopy, maxW).slice(0, 3);
+
+  ctx.font = fontStr(isLand ? 24 : 28, D.bodyWeight || 500, 'body');
+  var subCopy = !isOutro ? active.text : (CFG.appUrl || '');
+  var subLines = subCopy ? wrap(ctx, subCopy, maxW * 0.88).slice(0, 2) : [];
+
+  var totalTextH = titleLines.length * titleSize * 1.18 + (subLines.length ? 32 + subLines.length * (isLand ? 34 : 38) : 0);
+  var startY = (CFG.H - totalTextH) / 2 + titleSize * 0.38;
+
+  if (logoImg) {
+    var logoX = alignCenter ? CFG.W / 2 - 24 : padX;
+    var logoY = startY - titleSize - 76;
+    ctx.save();
+    rr(ctx, logoX, logoY, 48, 48, smallRadius() || 4);
+    ctx.clip();
+    ctx.drawImage(logoImg, logoX, logoY, 48, 48);
+    ctx.restore();
+  }
+  drawTitleDecoration(D.decoration || 'rule', padX, startY - titleSize - 20, maxW, alignCenter, theme, titleSize);
+
+  ctx.textAlign = alignCenter ? 'center' : 'left';
   ctx.fillStyle = fgColor;
-  ctx.font = '700 ' + titleSize + 'px "Segoe UI", system-ui, sans-serif';
+  setTracking();
+  ctx.font = fontStr(titleSize, D.displayWeight || 700, 'display');
   var ty = startY;
   for (var j=0; j<titleLines.length; j++){
-    ctx.fillText(titleLines[j], padX, ty);
-    ty += titleSize * 1.2;
+    ctx.fillText(titleLines[j], anchorX, ty);
+    ty += titleSize * 1.18;
   }
+  resetTracking();
 
   if (subLines.length) {
     ctx.fillStyle = mutedColor;
-    ctx.font = '400 ' + (isLand ? 24 : 28) + 'px "Segoe UI", system-ui, sans-serif';
-    var hy = ty + 16;
+    ctx.font = fontStr(isLand ? 24 : 28, D.bodyWeight || 500, 'body');
+    var hy = ty + 14;
     for (var h=0; h<subLines.length; h++){
-      ctx.fillText(subLines[h], padX, hy);
+      ctx.fillText(subLines[h], anchorX, hy);
       hy += (isLand ? 34 : 38);
     }
   }
   ctx.restore();
 }
 
+function drawCardShell(x, y, w, h, theme, accent, isTerminal){
+  var cs = D.cardStyle || 'rounded';
+  var r = cardRadius();
+  var fill = isTerminal ? '#08100c' : (theme.surface || '#ffffff');
+  var fg = theme.fg;
+  if (cs === 'brutal') {
+    ctx.fillStyle = accent;
+    rr(ctx, x + 10, y + 10, w, h, 0); ctx.fill();
+    ctx.fillStyle = fill; rr(ctx, x, y, w, h, 0); ctx.fill();
+    ctx.strokeStyle = fg; ctx.lineWidth = 4; rr(ctx, x, y, w, h, 0); ctx.stroke();
+  } else if (cs === 'glass') {
+    ctx.save();
+    ctx.shadowColor = theme.accent; ctx.shadowBlur = 28;
+    var gg = ctx.createLinearGradient(x, y, x + w, y + h);
+    gg.addColorStop(0, theme.surface || '#1a1233');
+    gg.addColorStop(1, theme.bg || '#0d081b');
+    ctx.fillStyle = gg; rr(ctx, x, y, w, h, r); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = theme.accent; ctx.lineWidth = 1.5; rr(ctx, x, y, w, h, r); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1; rr(ctx, x + 4, y + 4, w - 8, h - 8, Math.max(0, r - 4)); ctx.stroke();
+  } else if (cs === 'paper') {
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    rr(ctx, x + 6, y + 7, w, h, r); ctx.fill();
+    ctx.fillStyle = fill; rr(ctx, x, y, w, h, r); ctx.fill();
+    ctx.strokeStyle = fg; ctx.lineWidth = 1.5; rr(ctx, x, y, w, h, r); ctx.stroke();
+    ctx.save();
+    ctx.fillStyle = accent; ctx.globalAlpha = 0.85;
+    ctx.translate(x + w / 2, y); ctx.rotate(-0.02); ctx.fillRect(-36, -7, 72, 15);
+    ctx.restore();
+  } else if (cs === 'editorial') {
+    ctx.fillStyle = fill; rr(ctx, x, y, w, h, r); ctx.fill();
+    ctx.strokeStyle = fg; ctx.globalAlpha = 0.35; ctx.lineWidth = 1; rr(ctx, x, y, w, h, r); ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = accent; ctx.fillRect(x, y, w, 5);
+  } else if (cs === 'terminal') {
+    ctx.fillStyle = fill; rr(ctx, x, y, w, h, r); ctx.fill();
+    ctx.strokeStyle = accent; ctx.globalAlpha = 0.8; ctx.lineWidth = 1.5; rr(ctx, x, y, w, h, r); ctx.stroke();
+    ctx.globalAlpha = 0.12; ctx.fillStyle = accent; ctx.fillRect(x, y, w, 28);
+    ctx.globalAlpha = 0.45; ctx.fillRect(x, y + 28, w, 1);
+    ctx.globalAlpha = 1;
+  } else if (cs === 'sharp') {
+    ctx.fillStyle = fill; rr(ctx, x, y, w, h, 0); ctx.fill();
+    ctx.strokeStyle = fg; ctx.lineWidth = 2; rr(ctx, x, y, w, h, 0); ctx.stroke();
+    ctx.fillStyle = accent; ctx.fillRect(x, y, 6, h);
+  } else {
+    ctx.save();
+    ctx.shadowColor = isDarkColor(theme.bg) ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.12)';
+    ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
+    ctx.fillStyle = fill; rr(ctx, x, y, w, h, r); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = fg; ctx.globalAlpha = 0.4; ctx.lineWidth = 1.5; rr(ctx, x, y, w, h, r); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  return fill;
+}
+
 function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
   var vt = String(active.visualType || '').toLowerCase();
   var accent = active.accentColor || theme.accent;
   var fg = theme.fg;
+  var cs = D.cardStyle || 'rounded';
+  var isTerminal = vt === 'terminal';
   ctx.save();
-  ctx.fillStyle = vt === 'terminal' ? '#111116' : (theme.surface || '#ffffff');
-  ctx.strokeStyle = fg;
-  ctx.lineWidth = 2;
-  rr(ctx, x, y, w, h, 8);
-  ctx.fill();
-  ctx.stroke();
+  drawCardShell(x, y, w, h, theme, accent, isTerminal);
+  var padL = cs === 'sharp' ? 28 : 24;
+  if (cs === 'terminal') {
+    ctx.fillStyle = theme.muted || fg;
+    ctx.font = fontStr(11, 600, 'mono');
+    ctx.textAlign = 'left';
+    resetTracking();
+    ctx.fillText(String(active.role || active.eyebrow || (isTerminal ? 'terminal' : 'card')).toUpperCase(), x + 16, y + 19);
+  }
 
   if (vt === 'terminal') {
     var termItems = Array.isArray(active.terminalLines) && active.terminalLines.length
@@ -496,11 +844,13 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
       : (Array.isArray(active.commands) && active.commands.length ? active.commands : [active.text || 'npm run video']).map(function(c){ return { kind: 'cmd', text: String(c) }; });
     var totalChars = termItems.reduce(function(n, item){ return n + String(item.text).length; }, 0);
     var shownChars = Math.floor(Math.min(1, local / Math.max(1.0, dur * 0.72)) * totalChars);
-    ctx.font = '600 17px "JetBrains Mono", Consolas, monospace';
+    var termSize = Math.max(13, Math.min(17, Math.round(w / 46)));
+    ctx.font = fontStr(termSize, 600, 'mono');
     ctx.textAlign = 'left';
-    var cy = y + 44;
+    resetTracking();
+    var cy = y + (cs === 'terminal' ? 58 : 47);
     var acc = 0;
-    for (var i = 0; i < termItems.length && cy < y + h - 20; i++) {
+    for (var i = 0; i < termItems.length && cy < y + h - 18; i++) {
       var item = termItems[i];
       var line = String(item.text || '');
       var take = Math.max(0, Math.min(line.length, shownChars - acc));
@@ -508,56 +858,95 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
       if (take <= 0 && i > 0) break;
       if (item.kind === 'cmd') {
         ctx.fillStyle = accent;
-        ctx.fillText('$', x + 26, cy);
-        ctx.fillStyle = '#f4f4f5';
-        ctx.fillText(line.slice(0, take) + (take < line.length ? '_' : ''), x + 48, cy);
+        ctx.fillText('$', x + padL, cy);
+        ctx.fillStyle = '#f2f7f3';
+        ctx.fillText(line.slice(0, take) + (take < line.length ? '_' : ''), x + padL + 24, cy);
       } else {
-        ctx.fillStyle = item.kind === 'err' ? '#ef4444' : '#a1a1aa';
-        ctx.fillText(line.slice(0, take), x + 26, cy);
+        ctx.fillStyle = item.kind === 'err' ? '#ff5d5d' : '#93a89b';
+        ctx.fillText(line.slice(0, take), x + padL, cy);
       }
-      cy += 30;
+      cy += termSize + 11;
     }
   } else if (vt === 'diagram') {
     var nodes = Array.isArray(active.nodes) && active.nodes.length ? active.nodes.slice(0, 4) : ['Client', 'API', 'Vector DB', 'LLM'];
-    var pad = 28;
-    var gap = 26;
-    var nw = (w - pad * 2 - gap * (nodes.length - 1)) / nodes.length;
-    var nh = 88;
-    var ny = y + (h - nh) / 2;
-    for (var ni = 0; ni < nodes.length; ni++) {
-      var appear = easeOut(Math.min(1, Math.max(0, (local - ni * 0.35) * 2.5)));
-      if (appear <= 0.02) continue;
-      var nx = x + pad + ni * (nw + gap);
-      ctx.save();
-      ctx.globalAlpha = appear;
-      ctx.fillStyle = ni === nodes.length - 1 ? accent : (theme.bg || '#f9fafb');
-      ctx.strokeStyle = fg;
-      ctx.lineWidth = 2;
-      rr(ctx, nx, ny + (1 - appear) * 14, nw, nh, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = ni === nodes.length - 1 ? '#ffffff' : fg;
-      ctx.font = '700 17px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(String(nodes[ni]), nx + nw / 2, ny + nh / 2 + 6 + (1 - appear) * 14);
-      if (ni < nodes.length - 1) {
-        ctx.fillStyle = accent;
-        ctx.font = '900 22px system-ui, sans-serif';
-        ctx.fillText('→', nx + nw + gap / 2, ny + nh / 2 + 7);
+    var vertical = w < h * 1.7;
+    var nodeR = cs === 'glass' ? 18 : cs === 'paper' ? 8 : cs === 'rounded' ? 8 : cs === 'editorial' ? 2 : 0;
+    if (vertical) {
+      var vpad = 24, vgap = 18;
+      var nh = Math.min(64, (h - vpad * 2 - vgap * (nodes.length - 1)) / nodes.length);
+      var nw = w - vpad * 2;
+      var totalH = nh * nodes.length + vgap * (nodes.length - 1);
+      var y0 = y + (h - totalH) / 2;
+      for (var vni = 0; vni < nodes.length; vni++) {
+        var vAppear = easeOut(Math.min(1, Math.max(0, (local - vni * 0.35) * 2.5)));
+        if (vAppear <= 0.02) continue;
+        var ny = y0 + vni * (nh + vgap);
+        var nx = x + vpad;
+        ctx.save();
+        ctx.globalAlpha = vAppear;
+        ctx.fillStyle = vni === nodes.length - 1 ? accent : (theme.bg || '#f9fafb');
+        ctx.strokeStyle = fg; ctx.lineWidth = 2;
+        rr(ctx, nx, ny + (1 - vAppear) * 10, nw, nh, nodeR);
+        ctx.fill(); ctx.stroke();
+        var vLabel = String(nodes[vni]);
+        var vfs = Math.min(17, Math.max(11, Math.round(nh * 0.32)));
+        ctx.font = fontStr(vfs, 700, 'body');
+        while (ctx.measureText(vLabel).width > nw - 18 && vfs > 10) { vfs--; ctx.font = fontStr(vfs, 700, 'body'); }
+        ctx.fillStyle = vni === nodes.length - 1 ? (isDarkColor(accent) ? '#ffffff' : '#0b0b0c') : fg;
+        ctx.textAlign = 'center';
+        ctx.fillText(vLabel, nx + nw / 2, ny + nh / 2 + vfs * 0.35 + (1 - vAppear) * 10);
+        if (vni < nodes.length - 1) {
+          ctx.fillStyle = accent;
+          ctx.font = fontStr(20, 800, 'body');
+          ctx.fillText('↓', x + w / 2, ny + nh + vgap / 2 + 7);
+        }
+        ctx.restore();
       }
-      ctx.restore();
+    } else {
+      var pad = 26;
+      var gap = 22;
+      var nwH = (w - pad * 2 - gap * (nodes.length - 1)) / nodes.length;
+      var nhH = Math.min(88, h - 80);
+      var nyH = y + (h - nhH) / 2;
+      for (var ni = 0; ni < nodes.length; ni++) {
+        var appear = easeOut(Math.min(1, Math.max(0, (local - ni * 0.35) * 2.5)));
+        if (appear <= 0.02) continue;
+        var nxH = x + pad + ni * (nwH + gap);
+        ctx.save();
+        ctx.globalAlpha = appear;
+        ctx.fillStyle = ni === nodes.length - 1 ? accent : (theme.bg || '#f9fafb');
+        ctx.strokeStyle = fg; ctx.lineWidth = 2;
+        rr(ctx, nxH, nyH + (1 - appear) * 14, nwH, nhH, nodeR);
+        ctx.fill(); ctx.stroke();
+        var hLabel = String(nodes[ni]);
+        var hfs = Math.min(16, Math.max(10, Math.round(nwH / 9)));
+        ctx.font = fontStr(hfs, 700, 'body');
+        while (ctx.measureText(hLabel).width > nwH - 16 && hfs > 9) { hfs--; ctx.font = fontStr(hfs, 700, 'body'); }
+        ctx.fillStyle = ni === nodes.length - 1 ? (isDarkColor(accent) ? '#ffffff' : '#0b0b0c') : fg;
+        ctx.textAlign = 'center';
+        ctx.fillText(hLabel, nxH + nwH / 2, nyH + nhH / 2 + hfs * 0.35 + (1 - appear) * 14);
+        if (ni < nodes.length - 1) {
+          ctx.fillStyle = accent;
+          ctx.font = fontStr(Math.min(22, gap + 2), 800, 'body');
+          ctx.fillText('→', nxH + nwH + gap / 2, nyH + nhH / 2 + 7);
+        }
+        ctx.restore();
+      }
     }
   } else if (vt === 'stat') {
     var st = active.stat || { value: 94, suffix: '%', label: active.headline || 'Verified Output' };
     var p = easeOut(Math.min(1, local / Math.max(0.8, dur * 0.55)));
     var val = Math.round((Number(st.value) || 0) * p);
+    var statSize = Math.round(Math.min(88, Math.max(36, h * 0.32)));
     ctx.textAlign = 'center';
     ctx.fillStyle = accent;
-    ctx.font = '900 84px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(String(st.prefix || '') + val + String(st.suffix || ''), x + w / 2, y + h / 2 + 12);
+    setTracking();
+    ctx.font = fontStr(statSize, D.displayWeight || 800, 'display');
+    ctx.fillText(String(st.prefix || '') + val + String(st.suffix || ''), x + w / 2, y + h / 2 + statSize * 0.08);
+    resetTracking();
     ctx.fillStyle = theme.muted || fg;
-    ctx.font = '700 22px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(String(st.label || ''), x + w / 2, y + h / 2 + 58);
+    ctx.font = fontStr(Math.max(14, Math.min(22, Math.round(h * 0.085))), 700, 'body');
+    ctx.fillText(String(st.label || ''), x + w / 2, y + h / 2 + statSize * 0.55 + 16);
   } else if (vt === 'text-mask') {
     var maskLabel = String(active.headline || active.text || 'VIDSMITH').toUpperCase();
     var mCanvas = document.createElement('canvas');
@@ -566,9 +955,10 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
     var mCtx = mCanvas.getContext('2d');
     mCtx.textAlign = 'center';
     mCtx.textBaseline = 'middle';
-    var mSize = Math.round(Math.min(w * 0.19, 132));
-    mCtx.font = '900 ' + mSize + 'px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
-    var mLines = wrap(mCtx, maskLabel, w * 0.88).slice(0, 2);
+    try { mCtx.letterSpacing = D.displayTracking || '0px'; } catch(e) {}
+    var mSize = Math.round(Math.min(w * 0.17, h * 0.34, 132));
+    mCtx.font = fontStr(mSize, D.displayWeight || 900, 'display');
+    var mLines = wrap(mCtx, maskLabel, w * 0.86).slice(0, 2);
     var mStartY = mCanvas.height / 2 - ((mLines.length - 1) * mSize * 0.56);
     for (var ml = 0; ml < mLines.length; ml++) {
       mCtx.fillStyle = '#000000';
@@ -590,21 +980,24 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
   } else if (vt === 'compare') {
     var split = easeInOut(Math.min(1, local / Math.max(1.0, dur * 0.65)));
     var divX = x + w * (0.25 + 0.5 * split);
+    var leftFill = isDarkColor(theme.bg) ? '#26232e' : '#e7e2d8';
+    var leftInk = isDarkColor(leftFill) ? '#ffffff' : '#111111';
+    var rightInk = isDarkColor(accent) ? '#ffffff' : '#0b0b0c';
     ctx.save();
-    rr(ctx, x, y, w, h, 8);
+    rr(ctx, x, y, w, h, cardRadius());
     ctx.clip();
-    ctx.fillStyle = '#e4e4e7';
+    ctx.fillStyle = leftFill;
     ctx.fillRect(x, y, divX - x, h);
     ctx.fillStyle = accent;
     ctx.fillRect(divX, y, x + w - divX, h);
-    ctx.fillStyle = '#111111';
-    ctx.font = '800 22px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = leftInk;
+    ctx.font = fontStr(22, D.displayWeight || 800, 'display');
     ctx.textAlign = 'left';
     ctx.fillText(String(active.beforeLabel || 'BEFORE'), x + 28, y + h / 2 + 8);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = rightInk;
     ctx.textAlign = 'right';
     ctx.fillText(String(active.afterLabel || 'AFTER'), x + w - 28, y + h / 2 + 8);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = fg;
     ctx.fillRect(divX - 2, y, 4, h);
     ctx.restore();
   }
@@ -631,6 +1024,112 @@ function drawHalftoneWipe(progress, color){
   ctx.restore();
 }
 
+function drawTransitionOverlay(kind, progress, color){
+  var p = Math.max(0, Math.min(1, progress));
+  if (p <= 0.002 || p >= 0.998) return;
+  if (kind === 'halftone') { drawHalftoneWipe(p, color); return; }
+  ctx.save();
+  if (kind === 'flash') {
+    ctx.globalAlpha = Math.min(1, p) * 0.94;
+    ctx.fillStyle = '#f7f3e8';
+    ctx.fillRect(0, 0, CFG.W, CFG.H);
+  } else if (kind === 'zoom-morph') {
+    ctx.globalAlpha = Math.pow(p, 1.4) * 0.9;
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, CFG.W, CFG.H);
+  } else if (kind === 'wipe') {
+    ctx.fillStyle = color;
+    var w = CFG.W * p, skew = CFG.H * 0.24;
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(w + skew, 0); ctx.lineTo(w, CFG.H); ctx.lineTo(0, CFG.H);
+    ctx.closePath(); ctx.fill();
+  } else if (kind === 'pan-slide') {
+    ctx.fillStyle = color;
+    ctx.fillRect(CFG.W * (1 - p), 0, CFG.W * p, CFG.H);
+  } else if (kind === 'shutter') {
+    ctx.fillStyle = color;
+    var hh = CFG.H * 0.5 * p;
+    ctx.fillRect(0, 0, CFG.W, hh);
+    ctx.fillRect(0, CFG.H - hh, CFG.W, hh);
+  } else if (kind === 'iris') {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.rect(0, 0, CFG.W, CFG.H);
+    var hole = (1 - p) * Math.hypot(CFG.W, CFG.H) * 0.62;
+    if (hole > 1) ctx.arc(CFG.W / 2, CFG.H / 2, hole, 0, Math.PI * 2, true);
+    ctx.fill('evenodd');
+  } else if (kind === 'glitch') {
+    var rows = 18, rh = CFG.H / rows;
+    for (var r = 0; r < rows; r++) {
+      var hsh = ((r * 2654435761) >>> 0) % 100 / 100;
+      if (hsh > p) continue;
+      var shift = (hsh * 2 - 1) * CFG.W * 0.06 * (1 - p + 0.2);
+      var x0 = shift > 0 ? 0 : shift;
+      ctx.fillStyle = r % 3 === 0 ? color : (r % 3 === 1 ? '#f4efe4' : (isDarkColor(color) ? '#f4efe4' : '#0b0b0c'));
+      ctx.globalAlpha = 0.92;
+      ctx.fillRect(x0, r * rh, CFG.W + Math.abs(shift) + 1, rh + 1);
+    }
+  } else {
+    ctx.globalAlpha = p * 0.55;
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, CFG.W, CFG.H);
+  }
+  ctx.restore();
+}
+
+function drawFrameOverlay(theme){
+  var fm = CFG.frame || 'clean';
+  if (fm === 'none' || fm === 'clean' || fm === 'browser') return;
+  var accent = theme.accent, fg = theme.fg;
+  ctx.save();
+  if (fm === 'cinema') {
+    var barTop = CFG.H * 0.055, barBot = CFG.H * 0.05;
+    ctx.fillStyle = '#050506';
+    ctx.fillRect(0, 0, CFG.W, barTop);
+    ctx.fillRect(0, CFG.H - barBot, CFG.W, barBot);
+    ctx.fillStyle = accent; ctx.globalAlpha = 0.8;
+    ctx.fillRect(0, barTop - 1, CFG.W, 1);
+    ctx.fillRect(0, CFG.H - barBot, CFG.W, 1);
+    ctx.globalAlpha = 0.75;
+    ctx.fillRect(CFG.W * 0.035, barTop / 2 - 2, 28, 4);
+    ctx.fillRect(CFG.W - CFG.W * 0.035 - 28, barTop / 2 - 2, 28, 4);
+  } else if (fm === 'brutal') {
+    ctx.strokeStyle = fg || accent; ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, CFG.W - 8, CFG.H - 8);
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 0, 86, 12);
+    ctx.fillRect(CFG.W - 86, CFG.H - 12, 86, 12);
+  } else if (fm === 'print') {
+    var m = Math.round(Math.min(CFG.W, CFG.H) * 0.028);
+    ctx.fillStyle = theme.surface || theme.bg;
+    ctx.fillRect(0, 0, CFG.W, m); ctx.fillRect(0, CFG.H - m, CFG.W, m);
+    ctx.fillRect(0, 0, m, CFG.H); ctx.fillRect(CFG.W - m, 0, m, CFG.H);
+    ctx.strokeStyle = fg; ctx.globalAlpha = 0.35; ctx.lineWidth = 1;
+    ctx.strokeRect(m - 0.5, m - 0.5, CFG.W - m * 2 + 1, CFG.H - m * 2 + 1);
+    ctx.globalAlpha = 0.8; ctx.fillStyle = accent;
+    ctx.fillRect(m, m, 46, 3);
+  } else if (fm === 'terminal') {
+    var ti = Math.round(Math.min(CFG.W, CFG.H) * 0.028);
+    ctx.strokeStyle = accent; ctx.globalAlpha = 0.75; ctx.lineWidth = 2;
+    ctx.strokeRect(ti, ti, CFG.W - ti * 2, CFG.H - ti * 2);
+    var cl = 26;
+    ctx.beginPath();
+    ctx.moveTo(ti, ti + cl); ctx.lineTo(ti, ti); ctx.lineTo(ti + cl, ti);
+    ctx.moveTo(CFG.W - ti, CFG.H - ti - cl); ctx.lineTo(CFG.W - ti, CFG.H - ti); ctx.lineTo(CFG.W - ti - cl, CFG.H - ti);
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.fillRect(ti, ti, 8, 8);
+    ctx.fillRect(CFG.W - ti - 8, CFG.H - ti - 8, 8, 8);
+  } else if (fm === 'minimal') {
+    var mi = Math.round(Math.min(CFG.W, CFG.H) * 0.022);
+    ctx.strokeStyle = theme.muted || fg; ctx.globalAlpha = 0.4; ctx.lineWidth = 1;
+    ctx.strokeRect(mi, mi, CFG.W - mi * 2, CFG.H - mi * 2);
+    ctx.fillStyle = accent; ctx.globalAlpha = 0.9;
+    ctx.fillRect(mi, mi, 30, 2);
+  }
+  ctx.restore();
+}
+
 function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   var accent = active.accentColor || theme.accent;
   var fg = theme.fg;
@@ -642,16 +1141,6 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
 
   if (isIntro || isOutro || !screenVid) {
     drawTitleCard(active, isOutro, local, theme, isLand);
-    // Smooth circular iris wipe out at the end of Intro
-    if (isIntro && dur - local < 0.35 && dur > 0.8) {
-      var wipe = easeInOut(1 - (dur - local) / 0.35);
-      ctx.save();
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.arc(CFG.W / 2, CFG.H / 2, wipe * Math.hypot(CFG.W, CFG.H) * 0.65, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
     return;
   }
 
@@ -712,20 +1201,21 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   var cy = vidY + 18;
   var eyebrow = String(active.eyebrow || active.role || '').toUpperCase();
   if (eyebrow) {
-    ctx.font = '800 13px "Segoe UI", system-ui, sans-serif';
+    ctx.font = fontStr(13, Math.max(700, D.bodyWeight || 700), 'body');
     var ew = ctx.measureText(eyebrow).width + 24;
     ctx.fillStyle = accent;
-    rr(ctx, copyX, cy, ew, 28, 4);
+    rr(ctx, copyX, cy, ew, 28, smallRadius());
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = isDarkColor(accent) ? '#ffffff' : '#0b0b0c';
     ctx.textAlign = 'left';
     ctx.fillText(eyebrow, copyX + 12, cy + 19);
     cy += 52;
   }
 
-  var headline = active.headline || active.text;
+  var headline = upperCopy(active.headline || active.text);
   var hSize = 40;
-  ctx.font = '900 ' + hSize + 'px "Segoe UI", system-ui, sans-serif';
+  setTracking();
+  ctx.font = fontStr(hSize, D.displayWeight || 900, 'display');
   ctx.fillStyle = fg;
   ctx.textAlign = 'left';
   var hLines = wrap(ctx, headline, copyW).slice(0, 4);
@@ -733,6 +1223,7 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
     ctx.fillText(hLines[i], copyX, cy);
     cy += hSize * 1.18;
   }
+  resetTracking();
 
   // Animated checklist bullets
   var bullets = Array.isArray(active.bullets) ? active.bullets : [];
@@ -745,22 +1236,22 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
     var by = cy + (1 - bAppear) * 14;
     ctx.fillStyle = theme.surface || '#ffffff';
     ctx.strokeStyle = fg;
-    ctx.lineWidth = 1.5;
-    rr(ctx, copyX, by, copyW, 44, 6);
+    ctx.lineWidth = D.cardStyle === 'brutal' ? 2.5 : 1.5;
+    rr(ctx, copyX, by, copyW, 44, smallRadius());
     ctx.fill();
     ctx.stroke();
 
+    var bulletBox = (D.cardStyle === 'brutal' || D.cardStyle === 'sharp' || D.cardStyle === 'terminal');
     ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(copyX + 22, by + 22, 11, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 13px "Segoe UI", system-ui, sans-serif';
+    if (bulletBox) ctx.fillRect(copyX + 12, by + 12, 20, 20);
+    else { ctx.beginPath(); ctx.arc(copyX + 22, by + 22, 11, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = isDarkColor(accent) ? '#ffffff' : '#0b0b0c';
+    ctx.font = fontStr(13, 800, 'body');
     ctx.textAlign = 'center';
     ctx.fillText('✓', copyX + 22, by + 27);
 
     ctx.fillStyle = fg;
-    ctx.font = '700 17px "Segoe UI", system-ui, sans-serif';
+    ctx.font = fontStr(17, 700, 'body');
     ctx.textAlign = 'left';
     ctx.fillText(String(bullets[b]), copyX + 44, by + 28);
     ctx.restore();
@@ -773,16 +1264,18 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   drawCaption(cap.text, cap.wIdx, theme, isLand);
 
   // Subtle top progress hairline
-  ctx.fillStyle = 'rgba(0,0,0,0.08)';
-  ctx.fillRect(0, CFG.H - 4, CFG.W, 4);
-  ctx.fillStyle = accent;
-  ctx.fillRect(0, CFG.H - 4, CFG.W * Math.min(1, elapsed / Math.max(0.1, total)), 4);
+  if (CFG.frame !== 'cinema' && CFG.frame !== 'print') {
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
+    ctx.fillRect(0, CFG.H - 4, CFG.W, 4);
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, CFG.H - 4, CFG.W * Math.min(1, elapsed / Math.max(0.1, total)), 4);
+  }
 }
 
 function drawDemoCard(active, idx, local, dur, elapsed){
   var theme = CFG.activeTheme || themeById(active.themeId);
   var isLand = CFG.W > CFG.H;
-  if (CFG.layout === 'split' && isLand) {
+  if (CFG.layout === 'split' && isLand && screenVid) {
     drawSplitScene(active, idx, local, dur, elapsed, theme, isLand);
     return;
   }
@@ -809,12 +1302,17 @@ function drawDemoCard(active, idx, local, dur, elapsed){
       winX = (CFG.W - drawW) / 2;
       topY = (CFG.H - drawH) / 2;
     } else {
+      var isCinema = frameMode === 'cinema';
       var padX = isLand ? CFG.W * 0.055 : CFG.W * 0.045;
-      topY = isLand ? CFG.H * 0.055 : CFG.H * 0.11;
+      topY = isCinema ? CFG.H * 0.095 : (isLand ? CFG.H * 0.055 : CFG.H * 0.11);
+      if (isCinema && !isLand) topY = CFG.H * 0.085;
       var winW = CFG.W - padX * 2;
+      if (frameMode === 'brutal') winW = CFG.W - padX * 1.4;
       barH = frameMode === 'browser' ? (isLand ? 32 : 36) : 0;
-      radius = frameMode === 'minimal' ? 4 : 10;
-      var bottomReserve = CFG.captionStyle === 'off' ? (isLand ? CFG.H * 0.06 : CFG.H * 0.08) : (isLand ? CFG.H * 0.18 : CFG.H * 0.22);
+      radius = frameMode === 'minimal' ? 4 : (frameMode === 'brutal' || frameMode === 'cinema' || frameMode === 'print') ? (frameMode === 'brutal' ? 0 : 2) : frameMode === 'terminal' ? 4 : 10;
+      var bottomReserve = CFG.captionStyle === 'off'
+        ? (isCinema ? CFG.H * 0.075 : (isLand ? CFG.H * 0.06 : CFG.H * 0.08))
+        : (isCinema ? CFG.H * 0.19 : (isLand ? CFG.H * 0.18 : CFG.H * 0.22));
       var maxVidH = CFG.H - topY - bottomReserve - barH;
       drawW = winW;
       drawH = drawW / vidAspect;
@@ -822,15 +1320,22 @@ function drawDemoCard(active, idx, local, dur, elapsed){
       winX = (CFG.W - drawW) / 2;
       var winH = drawH + barH;
 
-      if (frameMode === 'clean' || frameMode === 'browser') {
+      if (frameMode === 'clean' || frameMode === 'browser' || frameMode === 'cinema' || frameMode === 'print' || frameMode === 'terminal') {
         ctx.save();
         ctx.shadowColor = isDarkColor(theme.bg) ? 'rgba(0,0,0,0.55)' : 'rgba(20,20,20,0.14)';
-        ctx.shadowBlur = 32;
-        ctx.shadowOffsetY = 12;
+        ctx.shadowBlur = frameMode === 'cinema' ? 44 : 32;
+        ctx.shadowOffsetY = frameMode === 'cinema' ? 16 : 12;
         ctx.fillStyle = theme.surface || theme.bg;
         rr(ctx, winX, topY, drawW, winH, radius);
         ctx.fill();
         ctx.restore();
+      } else if (frameMode === 'brutal') {
+        ctx.fillStyle = theme.accent || '#ff4d00';
+        ctx.fillRect(winX + 12, topY + 12, drawW, winH);
+        ctx.fillStyle = theme.surface || theme.bg;
+        ctx.fillRect(winX, topY, drawW, winH);
+        ctx.strokeStyle = theme.fg; ctx.lineWidth = 4;
+        ctx.strokeRect(winX, topY, drawW, winH);
       }
     }
 
@@ -868,11 +1373,15 @@ function drawDemoCard(active, idx, local, dur, elapsed){
     ctx.restore();
     ctx.restore();
 
-    if (frameMode !== 'none') {
-      ctx.strokeStyle = theme.border || 'rgba(128,128,128,0.22)';
-      ctx.lineWidth = 1;
+    if (frameMode !== 'none' && frameMode !== 'brutal') {
+      ctx.strokeStyle = frameMode === 'terminal' ? (theme.accent || theme.border) : (theme.border || 'rgba(128,128,128,0.22)');
+      ctx.lineWidth = frameMode === 'terminal' ? 2 : (frameMode === 'print' ? 1.5 : 1);
       rr(ctx, winX, topY, drawW, drawH + barH, radius);
       ctx.stroke();
+      if (frameMode === 'print') {
+        ctx.fillStyle = theme.accent || '#111111';
+        ctx.fillRect(winX, topY, 64, 4);
+      }
     }
 
     if (CFG.badge) {
@@ -888,7 +1397,7 @@ function drawDemoCard(active, idx, local, dur, elapsed){
     drawCaption(capD.text, capD.wIdx, theme, isLand);
   }
 
-  if (CFG.frame !== 'none') {
+  if (CFG.frame !== 'none' && CFG.frame !== 'cinema' && CFG.frame !== 'print' && CFG.frame !== 'brutal') {
     ctx.fillStyle = isDarkColor(theme.bg) ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)';
     ctx.fillRect(0, CFG.H - 3, CFG.W, 3);
     ctx.fillStyle = theme.accent;
@@ -919,9 +1428,15 @@ function drawAt(elapsed){
   var dur = sceneDurations[activeIdx] || est(active.text);
   var local = Math.max(0, elapsed - sceneStart);
 
+  var transKind = active.transition || CFG.defaultTransition || (D && D.transition) || 'halftone';
+  var transP = (dur - local < 0.4 && dur > 0.8) ? easeInOut(1 - (dur - local) / 0.4) : 0;
+  var transColor = active.accentColor || (CFG.activeTheme && CFG.activeTheme.accent) || '#111111';
+  var sceneTheme = (active.themeId && active.themeId !== 'editorial-light' && CFG.activeTheme && CFG.activeTheme.id === 'editorial-light')
+    ? themeById(active.themeId)
+    : (CFG.activeTheme || themeById(active.themeId));
+
   if (CFG.screenVideoUrl) {
-    var transP = (dur - local < 0.35 && dur > 0.8) ? easeInOut(1 - (dur - local) / 0.35) : 0;
-    if (active.transition === 'zoom-morph' && transP > 0) {
+    if (transKind === 'zoom-morph' && transP > 0) {
       ctx.save();
       var zm = 1 + 0.12 * transP;
       ctx.translate(CFG.W / 2, CFG.H / 2);
@@ -929,7 +1444,7 @@ function drawAt(elapsed){
       ctx.translate(-CFG.W / 2, -CFG.H / 2);
       drawDemoCard(active, activeIdx, local, dur, elapsed);
       ctx.restore();
-    } else if (active.transition === 'pan-slide' && transP > 0) {
+    } else if (transKind === 'pan-slide' && transP > 0) {
       ctx.save();
       ctx.translate(-transP * CFG.W * 0.14, 0);
       drawDemoCard(active, activeIdx, local, dur, elapsed);
@@ -937,16 +1452,15 @@ function drawAt(elapsed){
     } else {
       drawDemoCard(active, activeIdx, local, dur, elapsed);
     }
-    if (active.transition === 'halftone' && transP > 0) {
-      drawHalftoneWipe(transP, active.accentColor || CFG.activeTheme?.accent || '#111111');
+    if (transP > 0 && transKind !== 'zoom-morph' && transKind !== 'pan-slide') {
+      drawTransitionOverlay(transKind, transP, transColor);
     }
-    drawCarriedMotif(elapsed, total, active.accentColor || CFG.activeTheme?.accent || '#2563EB');
+    drawFrameOverlay(sceneTheme);
+    drawCarriedMotif(elapsed, total, transColor);
     return;
   }
 
-  var theme = (active.themeId && active.themeId !== 'editorial-light' && CFG.activeTheme && CFG.activeTheme.id === 'editorial-light')
-    ? themeById(active.themeId)
-    : (CFG.activeTheme || themeById(active.themeId));
+  var theme = sceneTheme;
   var isLand = CFG.W > CFG.H;
   if (active.visualType) {
     drawBackdrop(theme);
@@ -960,6 +1474,8 @@ function drawAt(elapsed){
     var cWordsV = chunkTextV.split(/\\s+/).filter(Boolean);
     var wIdxV = Math.min(cWordsV.length - 1, Math.floor(((local - idxV * perV) / Math.max(0.05, perV)) * cWordsV.length));
     drawCaption(chunkTextV, wIdxV, theme, isLand);
+    if (transP > 0) drawTransitionOverlay(transKind, transP, active.accentColor || theme.accent);
+    drawFrameOverlay(theme);
     return;
   }
   drawBackdrop(theme);
@@ -970,10 +1486,12 @@ function drawAt(elapsed){
   var muted = (isRawBlack && isDarkColor(theme.fg)) ? '#a1a1aa' : theme.muted;
   var padX = isLand ? CFG.W * 0.1 : CFG.W * 0.085;
   var maxW = CFG.W - padX * 2;
+  var centerText = D.titleAlign === 'center';
+  var textX = centerText ? CFG.W / 2 : padX;
 
   if (CFG.badge) {
     ctx.fillStyle = muted;
-    ctx.font = '600 ' + Math.round(CFG.W * 0.02) + 'px "Segoe UI", system-ui, sans-serif';
+    ctx.font = fontStr(Math.round(CFG.W * 0.02), 600, 'body');
     ctx.textAlign = 'left';
     ctx.fillText(String(active.role || ''), padX, CFG.H * 0.08);
   }
@@ -986,21 +1504,24 @@ function drawAt(elapsed){
 
   var displaySize = Math.round(isLand ? CFG.H * 0.068 : CFG.W * 0.056);
   ctx.fillStyle = fg;
-  ctx.font = '700 ' + displaySize + 'px "Segoe UI", system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  var lines = wrap(ctx, active.text, maxW).slice(0, 5);
+  setTracking();
+  ctx.font = fontStr(displaySize, D.displayWeight || 700, 'display');
+  ctx.textAlign = centerText ? 'center' : 'left';
+  var lines = wrap(ctx, upperCopy(active.text), maxW).slice(0, 5);
+  resetTracking();
   var lh = displaySize * 1.24;
   var y = CFG.emojis ? CFG.H * 0.42 : (CFG.H - lines.length * lh) / 2 + displaySize * 0.3;
 
-  // Clean accent bar above headline
-  ctx.fillStyle = theme.accent;
-  ctx.fillRect(padX, y - displaySize - 18, 44, 4);
+  drawTitleDecoration(D.decoration || 'rule', padX, y - displaySize - 18, maxW, centerText, theme, displaySize);
 
   ctx.fillStyle = fg;
+  setTracking();
+  ctx.font = fontStr(displaySize, D.displayWeight || 700, 'display');
   for (var j=0; j<lines.length; j++){
-    ctx.fillText(lines[j], padX, y);
+    ctx.fillText(lines[j], textX, y);
     y += lh;
   }
+  resetTracking();
 
   var ch = chunks(active.text, isLand ? 5 : 4);
   var per = dur / Math.max(1, ch.length);
@@ -1010,68 +1531,228 @@ function drawAt(elapsed){
   var wIdx = Math.min(cWords.length - 1, Math.floor(((local - idx * per) / Math.max(0.05, per)) * cWords.length));
   drawCaption(chunkText, wIdx, theme, isLand);
 
-  if (CFG.frame !== 'none') {
+  if (transP > 0) drawTransitionOverlay(transKind, transP, active.accentColor || theme.accent);
+  if (CFG.frame !== 'none' && CFG.frame !== 'cinema' && CFG.frame !== 'print') {
     ctx.fillStyle = isDarkColor(theme.bg) ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)';
     ctx.fillRect(0, CFG.H - 3, CFG.W, 3);
     ctx.fillStyle = theme.accent;
     ctx.fillRect(0, CFG.H - 3, CFG.W * Math.min(1, elapsed / Math.max(0.1, total)), 3);
   }
+  drawFrameOverlay(theme);
 }
 window.__drawAt = drawAt;
 
 function addSoundDesign(actx, dest, startWhen, totalSec, introEndSec){
   try {
-    if (CFG.music === 'beat') {
-      var beatSec = 60 / Math.max(60, CFG.bpm || 120);
-      var chord = [261.63, 329.63, 392.00, 493.88];
-      var beatIdx = 0;
-      for (var bt = 0; bt < totalSec - 0.1; bt += beatSec * 2) {
-        var tBeat = startWhen + bt;
-        var freq = chord[beatIdx % chord.length];
-        beatIdx++;
-        var bOsc = actx.createOscillator();
-        var bGain = actx.createGain();
-        bOsc.type = 'sine';
-        bOsc.frequency.setValueAtTime(freq, tBeat);
-        bGain.gain.setValueAtTime(0.001, tBeat);
-        bGain.gain.linearRampToValueAtTime(0.035, tBeat + 0.015);
-        bGain.gain.exponentialRampToValueAtTime(0.001, tBeat + 0.28);
-        bOsc.connect(bGain); bGain.connect(dest);
-        bOsc.start(tBeat); bOsc.stop(tBeat + 0.3);
+    var endAt = startWhen + totalSec;
+    var style = String(CFG.music || 'off').toLowerCase();
+    if (style && style !== 'off' && totalSec > 0.2) {
+      var safeBpm = Math.max(60, Math.min(200, CFG.bpm || 120));
+      var beatSec = 60 / safeBpm;
+      var sixteenth = beatSec / 4;
+      var seed = (CFG.musicSeed || 0) >>> 0;
+      var transpose = (seed % 7) - 3;
+      var progs = [[0, -3, 5, 3], [0, 5, 8, 7], [0, -5, 3, 10], [0, 7, 5, -2]];
+      var prog = progs[Math.floor(seed / 7) % progs.length];
+      var baseRoot = 48 + transpose;
+      var rndState = (seed ^ 0x9e3779b9) >>> 0;
+      var rnd = function(){ rndState = (Math.imul(rndState, 1664525) + 1013904223) >>> 0; return rndState / 4294967296 * 2 - 1; };
+      var mtof = function(m){ return 440 * Math.pow(2, (m - 69) / 12); };
+      var tone = function(t, dur, freq, gain, type, attack, decay, sweepTo, vib){
+        if (t < startWhen || t >= endAt || dur <= 0) return;
+        var o = actx.createOscillator(), g = actx.createGain();
+        o.type = type || 'sine';
+        o.frequency.setValueAtTime(Math.max(20, freq), t);
+        if (sweepTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, sweepTo), t + Math.min(dur, 0.22));
+        if (vib) {
+          var lfo = actx.createOscillator(); var lg = actx.createGain();
+          lfo.frequency.value = 5.2; lg.gain.value = vib;
+          lfo.connect(lg); lg.connect(o.frequency);
+          lfo.start(t); lfo.stop(Math.min(endAt, t + dur) + 0.05);
+        }
+        var a = Math.max(0.003, attack || 0.008);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(gain, t + Math.min(a, Math.max(0.01, dur * 0.5)));
+        g.gain.exponentialRampToValueAtTime(0.0001, t + Math.max(0.04, dur));
+        o.connect(g); g.connect(dest);
+        o.start(t); o.stop(Math.min(endAt, t + dur) + 0.06);
+      };
+      var noise = function(t, dur, gain, decay){
+        if (t < startWhen || t >= endAt || dur <= 0) return;
+        var len = Math.max(1, Math.floor(actx.sampleRate * dur));
+        var buf = actx.createBuffer(1, len, actx.sampleRate);
+        var data = buf.getChannelData(0);
+        var d = Math.max(0.008, decay || 0.05);
+        for (var i = 0; i < len; i++) {
+          var tt = i / actx.sampleRate;
+          var env = tt < 0.002 ? tt / 0.002 : Math.exp(-(tt - 0.002) / d * 4);
+          data[i] = rnd() * env;
+        }
+        var src = actx.createBufferSource(); src.buffer = buf;
+        var g = actx.createGain(); g.gain.value = gain;
+        src.connect(g); g.connect(dest);
+        src.start(t);
+      };
+      var chordAt = function(bar, minor){
+        var root = baseRoot + prog[((bar % prog.length) + prog.length) % prog.length];
+        return { root: root, notes: [root + 12, root + (minor ? 15 : 16), root + 19, root + (minor ? 22 : 23)] };
+      };
+      var cut = function(off, gain){
+        if (off > 0 && off < totalSec) tone(startWhen + off, 0.14, 150, gain, 'triangle', 0.004, 0.11, 48);
+      };
+      var barSec = beatSec * 4;
+      var bars = Math.ceil(totalSec / barSec) + 1;
+
+      if (style === 'ambient') {
+        var rootHz = mtof(baseRoot);
+        var padGain = actx.createGain();
+        padGain.gain.setValueAtTime(0.0001, startWhen);
+        padGain.gain.linearRampToValueAtTime(0.03, startWhen + 1.0);
+        padGain.gain.setValueAtTime(0.03, Math.max(startWhen + 1.0, endAt - 1.2));
+        padGain.gain.linearRampToValueAtTime(0.0001, endAt);
+        var lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380;
+        lp.connect(padGain); padGain.connect(dest);
+        [1, 1.5, 2.01, 2.5].forEach(function(mult){
+          var osc = actx.createOscillator();
+          osc.type = 'sine'; osc.frequency.value = rootHz * mult;
+          osc.connect(lp); osc.start(startWhen); osc.stop(endAt + 0.05);
+        });
+        var scale = [0, 3, 5, 7, 10, 12, 15, 17];
+        for (var at = 1.4; at < totalSec - 0.5; at += 2.8) {
+          var note = rootHz * 4 * Math.pow(2, scale[Math.floor((rnd() + 1) * 0.5 * scale.length) % scale.length] / 12);
+          tone(startWhen + at, 1.6, note, 0.022, 'sine', 0.04, 0.9);
+        }
+      } else if (style === 'beat') {
+        for (var b1 = 0; b1 < bars; b1++) {
+          var tb1 = b1 * barSec;
+          if (tb1 >= totalSec - 0.05) break;
+          var ch1 = chordAt(b1, true);
+          for (var q1 = 0; q1 < 4; q1++) {
+            var tq1 = tb1 + q1 * beatSec;
+            if (tq1 >= totalSec) break;
+            if (q1 === 0 || q1 === 2) tone(startWhen + tq1, 0.2, 130, 0.13, 'sine', 0.004, 0.12, 46);
+            if (q1 === 1 || q1 === 3) { noise(startWhen + tq1, 0.09, 0.035, 0.055); noise(startWhen + tq1 + beatSec * 0.5, 0.028, 0.013, 0.02); }
+            for (var e1 = 0; e1 < 2; e1++) tone(startWhen + tq1 + e1 * beatSec * 0.5, beatSec * 0.42, mtof(ch1.root - 12), 0.04, 'triangle', 0.012, 0.16);
+          }
+          ch1.notes.slice(0, 3).forEach(function(n, i){
+            tone(startWhen + tb1, beatSec * 1.6, mtof(n), 0.026, 'sawtooth', 0.025, 0.55);
+            tone(startWhen + tb1 + beatSec * 0.02, beatSec * 1.4, mtof(n + 12), 0.01 * (i + 1), 'triangle', 0.02, 0.4);
+          });
+        }
+        sceneOffsets.slice(1).forEach(function(off){ cut(off, 0.1); });
+      } else if (style === 'lofi') {
+        var swing = beatSec * 0.58;
+        for (var b2 = 0; b2 < bars; b2++) {
+          var tb2 = b2 * barSec;
+          if (tb2 >= totalSec - 0.05) break;
+          var ch2 = chordAt(b2, true);
+          ch2.notes.forEach(function(n, i){
+            tone(startWhen + tb2 + i * 0.018, beatSec * 3.2, mtof(n), 0.032, 'triangle', 0.06, 0.9, null, 0.6);
+            tone(startWhen + tb2 + i * 0.018 + 0.011, beatSec * 3.0, mtof(n), 0.013, 'sine', 0.08, 0.8, null, 0.4);
+          });
+          for (var q2 = 0; q2 < 4; q2++) {
+            var tq2 = tb2 + q2 * beatSec;
+            if (tq2 >= totalSec) break;
+            if (q2 === 0 || q2 === 2) tone(startWhen + tq2, 0.24, 105, 0.1, 'sine', 0.008, 0.13, 44);
+            if (q2 === 1 || q2 === 3) {
+              noise(startWhen + tq2, 0.16, 0.03, 0.075);
+              tone(startWhen + tq2 + swing, beatSec * 0.45, mtof(ch2.root - 5), 0.03, 'triangle', 0.02, 0.2);
+            }
+            noise(startWhen + tq2, 0.03, 0.011, 0.018);
+            noise(startWhen + tq2 + swing, 0.025, 0.008, 0.015);
+          }
+        }
+        for (var ct = 0.2; ct < totalSec - 0.2; ct += 0.22) noise(startWhen + ct, 0.015, 0.005, 0.006);
+        sceneOffsets.slice(1).forEach(function(off){ cut(off, 0.055); });
+      } else if (style === 'pulse') {
+        var arp = [0, 7, 12, 15, 12, 7, 3, 7];
+        for (var b3 = 0; b3 < bars; b3++) {
+          var tb3 = b3 * barSec;
+          if (tb3 >= totalSec - 0.05) break;
+          var ch3 = chordAt(b3, true);
+          tone(startWhen + tb3, barSec * 1.05, mtof(ch3.root), 0.016, 'sawtooth', 0.2, 1.4);
+          tone(startWhen + tb3, barSec * 1.05, mtof(ch3.notes[1]), 0.012, 'sine', 0.25, 1.2);
+          for (var s3 = 0; s3 < 16; s3++) {
+            var ts3 = tb3 + s3 * sixteenth;
+            if (ts3 >= totalSec) break;
+            if (s3 % 4 === 0) tone(startWhen + ts3, 0.18, 120, 0.1, 'sine', 0.004, 0.1, 46);
+            if (s3 % 2 === 1) noise(startWhen + ts3, 0.022, 0.011, 0.015);
+            if (s3 % 2 === 0) tone(startWhen + ts3, sixteenth * 1.5, mtof(ch3.root + 12 + arp[s3 % arp.length]), 0.021, 'square', 0.006, 0.11);
+            if (s3 % 4 === 2) tone(startWhen + ts3, sixteenth * 1.8, mtof(ch3.root), 0.04, 'sawtooth', 0.008, 0.14);
+          }
+        }
+        sceneOffsets.slice(1).forEach(function(off){ cut(off, 0.08); });
+      } else if (style === 'cinematic') {
+        var lowRoot = mtof(baseRoot - 12);
+        [1, 1.5].forEach(function(mult, i){
+          var o = actx.createOscillator(), g = actx.createGain();
+          o.type = 'sine'; o.frequency.value = lowRoot * mult;
+          g.gain.setValueAtTime(0.0001, startWhen);
+          g.gain.linearRampToValueAtTime(i ? 0.018 : 0.04, startWhen + 1.4);
+          g.gain.setValueAtTime(i ? 0.018 : 0.04, Math.max(startWhen + 1.4, endAt - 1.5));
+          g.gain.linearRampToValueAtTime(0.0001, endAt);
+          o.connect(g); g.connect(dest); o.start(startWhen); o.stop(endAt + 0.05);
+        });
+        var cineBar = Math.max(2.4, beatSec * 4);
+        var cineBars = Math.ceil(totalSec / cineBar) + 1;
+        for (var b4 = 0; b4 < cineBars; b4++) {
+          var tb4 = b4 * cineBar;
+          if (tb4 >= totalSec - 0.3) break;
+          var ch4 = chordAt(b4, true);
+          ch4.notes.forEach(function(n, i){
+            tone(startWhen + tb4, Math.min(cineBar * 1.15, totalSec - tb4), mtof(n), 0.022, i % 2 ? 'sine' : 'triangle', 0.6, 1.5, null, 2.4);
+          });
+          if (b4 % 2 === 0) tone(startWhen + tb4, 0.5, 72, 0.11, 'sine', 0.02, 0.32, 38);
+        }
+        sceneOffsets.slice(1).forEach(function(off){
+          if (off > 0 && off < totalSec) {
+            tone(startWhen + off, 0.45, 86, 0.1, 'sine', 0.015, 0.3, 36);
+            noise(startWhen + off, 0.4, 0.015, 0.18);
+          }
+        });
+        for (var mt = 2.0; mt < totalSec - 1.0; mt += 4.2) {
+          tone(startWhen + mt, 1.4, mtof(baseRoot + 24 + prog[Math.floor(mt / 4.2) % prog.length]), 0.016, 'sine', 0.05, 0.8);
+        }
+      } else if (style === 'chiptune') {
+        var chipArp = [0, 4, 7, 12, 7, 4, 0, 7, 3, 7, 10, 12, 10, 7, 3, 0];
+        for (var b5 = 0; b5 < bars; b5++) {
+          var tb5 = b5 * barSec;
+          if (tb5 >= totalSec - 0.05) break;
+          var ch5 = chordAt(b5, false);
+          for (var s5 = 0; s5 < 16; s5++) {
+            var ts5 = tb5 + s5 * sixteenth;
+            if (ts5 >= totalSec) break;
+            tone(startWhen + ts5, sixteenth * 1.1, mtof(ch5.root + 24 + chipArp[(s5 + b5 * 3) % chipArp.length]), 0.02, 'square', 0.003, 0.045);
+            if (s5 % 4 === 0 || s5 % 4 === 2) tone(startWhen + ts5, beatSec * 0.35, mtof(ch5.root - 12), 0.042, 'triangle', 0.004, 0.15);
+            if (s5 % 8 === 4) noise(startWhen + ts5, 0.08, 0.028, 0.045);
+            if (s5 % 2 === 1) noise(startWhen + ts5, 0.018, 0.009, 0.012);
+          }
+        }
+        sceneOffsets.slice(1).forEach(function(off){ cut(off, 0.075); });
+      } else if (style === 'uplift') {
+        var pluck = [0, 2, 1, 2, 0, 2, 1, 3];
+        for (var b6 = 0; b6 < bars; b6++) {
+          var tb6 = b6 * barSec;
+          if (tb6 >= totalSec - 0.05) break;
+          var ch6 = chordAt(b6, false);
+          for (var s6 = 0; s6 < 8; s6++) {
+            var ts6 = tb6 + s6 * beatSec * 0.5;
+            if (ts6 >= totalSec) break;
+            var pn = ch6.notes[pluck[s6] % ch6.notes.length];
+            tone(startWhen + ts6, beatSec * 0.75, mtof(pn + 12), 0.026, 'triangle', 0.004, 0.2);
+            if (s6 % 2 === 0) tone(startWhen + ts6, beatSec * 0.42, mtof(ch6.root - 12), 0.038, 'sine', 0.01, 0.14);
+            if (s6 === 2 || s6 === 6) noise(startWhen + ts6, 0.09, 0.022, 0.045);
+            if (s6 % 2 === 1) noise(startWhen + ts6, 0.02, 0.009, 0.015);
+            if (s6 === 0 || s6 === 4) tone(startWhen + ts6, 0.16, 118, 0.08, 'sine', 0.004, 0.09, 48);
+          }
+          tone(startWhen + tb6, barSec * 1.02, mtof(ch6.notes[0]), 0.013, 'sine', 0.15, 1.1);
+        }
+        sceneOffsets.slice(1).forEach(function(off){ cut(off, 0.06); });
       }
-      // Subtle downbeat accent on scene cuts
-      sceneOffsets.slice(1).forEach(function(off){
-        var tc = startWhen + off;
-        var cOsc = actx.createOscillator();
-        var cGain = actx.createGain();
-        cOsc.type = 'triangle';
-        cOsc.frequency.setValueAtTime(140, tc);
-        cOsc.frequency.exponentialRampToValueAtTime(55, tc + 0.08);
-        cGain.gain.setValueAtTime(0.06, tc);
-        cGain.gain.exponentialRampToValueAtTime(0.001, tc + 0.09);
-        cOsc.connect(cGain); cGain.connect(dest);
-        cOsc.start(tc); cOsc.stop(tc + 0.1);
-      });
-    }
-    if (CFG.music === 'ambient') {
-      var padGain = actx.createGain();
-      padGain.gain.setValueAtTime(0.001, startWhen);
-      padGain.gain.linearRampToValueAtTime(0.032, startWhen + 1.0);
-      padGain.gain.setValueAtTime(0.032, Math.max(startWhen + 1.0, startWhen + totalSec - 1.2));
-      padGain.gain.linearRampToValueAtTime(0.001, startWhen + totalSec);
-      var lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380;
-      lp.connect(padGain); padGain.connect(dest);
-      [130.81, 196.00, 246.94].forEach(function(freq){
-        var osc = actx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.value = freq;
-        osc.connect(lp);
-        osc.start(startWhen);
-        osc.stop(startWhen + totalSec + 0.1);
-      });
     }
     (CFG.events || []).forEach(function(ev){
       var t = startWhen + introEndSec + ev.time;
+      if (t > endAt) return;
       var osc = actx.createOscillator();
       var g = actx.createGain();
       osc.type = 'sine';
@@ -1191,6 +1872,7 @@ export async function renderVideo({
   theme = 'editorial-light', customTheme = null, background = 'solid',
   frame = 'clean', badge = false, emojis = false, music = 'off', bpm = 120, snapToBeat = false, layout = 'default',
   quality = '720p', fps = 30, screenStartOffset = 0, logoDataUrl = '', musicTrack = null,
+  design = null, defaultTransition = '', musicSeed = 0,
   outVideo, outPreview, outThumbnail, onProgress,
 }) {
   const srv = screenVideoPath ? await serveFile(screenVideoPath) : null
@@ -1203,6 +1885,7 @@ export async function renderVideo({
       screenVideoUrl: srv ? srv.url : '',
       idea, appUrl, captionStyle,
       theme, customTheme, background, frame, badge, emojis, music, bpm, snapToBeat, layout, quality, fps, screenStartOffset, logoDataUrl, musicTrack,
+      design, defaultTransition, musicSeed,
     }), { waitUntil: 'load' })
     await page.waitForTimeout(400)
     await page.evaluate(() => window.__preload()).catch(() => {})
@@ -1249,6 +1932,7 @@ export async function renderVideoDeterministic({
   theme = 'editorial-light', customTheme = null, background = 'solid',
   frame = 'clean', badge = false, emojis = false, music = 'off', bpm = 120, snapToBeat = false, layout = 'default',
   quality = '720p', fps = 30, logoDataUrl = '', musicTrack = null,
+  design = null, defaultTransition = '', musicSeed = 0,
   outMp4, outPreview, outThumbnail, onProgress,
 }) {
   const [W, H] = videoSize(format, quality)
@@ -1260,7 +1944,7 @@ export async function renderVideoDeterministic({
   let totalSec = 0
   for (const d of sceneDurations) { sceneOffsets.push(totalSec); totalSec += d }
   const totalFrames = Math.max(1, Math.ceil(totalSec * fps))
-  const musicWav = music && music !== 'off' ? synthesizeMusicWav({ music, bpm: safeBpm, durationSec: totalSec, sceneOffsets }) : null
+  const musicWav = music && music !== 'off' ? synthesizeMusicWav({ music, bpm: safeBpm, durationSec: totalSec, sceneOffsets, seed: musicSeed }) : null
   const browser = await launchBrowser()
   try {
     const page = await browser.newPage({ viewport: { width: W, height: H } })
@@ -1271,6 +1955,7 @@ export async function renderVideoDeterministic({
       idea, appUrl, captionStyle,
       theme, customTheme, background, frame, badge, emojis, music, bpm: safeBpm, snapToBeat, layout, quality, fps,
       logoDataUrl, musicTrack,
+      design, defaultTransition, musicSeed,
     }), { waitUntil: 'load' })
     await page.waitForTimeout(300)
     await page.evaluate(() => window.__preload()).catch(() => {})
