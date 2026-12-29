@@ -11,6 +11,7 @@ import { detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, wa
 import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
 import { loadDataUri, parseArgs } from '../cli.js'
 import { captureTerminalCommands } from '../capture.js'
+import { getCachedVoice, hashSceneKey, saveCachedVoice } from '../cache.js'
 import { LOUDNORM_FILTER, hasAudioStream } from '../edit.js'
 
 test('resolveVoice selects Indian, US, and UK male/female voices', () => {
@@ -188,6 +189,22 @@ test('captureTerminalCommands executes real commands and captures stdout', async
   assert.equal(lines[1].text, 'vidsmith-live-ok')
 })
 
+test('cache.js hashes scene keys and round-trips cached voice clips', async () => {
+  const k1 = hashSceneKey({ spoken: 'Hello', voice: 'aarav' })
+  const k2 = hashSceneKey({ spoken: 'Hello', voice: 'aarav' })
+  const k3 = hashSceneKey({ spoken: 'Changed', voice: 'aarav' })
+  assert.equal(k1, k2)
+  assert.notEqual(k1, k3)
+
+  const dir = join(tmpdir(), `vidsmith-cache-test-${Date.now()}`)
+  const payload = Buffer.from([1, 2, 3, 4])
+  await saveCachedVoice(dir, k1, { buf: payload, mime: 'audio/mpeg', ext: 'mp3', cues: [{ start: 0, end: 1, text: 'Hello' }] })
+  const hit = await getCachedVoice(dir, k1)
+  assert.deepEqual(hit.buf, payload)
+  assert.equal(hit.cues[0].text, 'Hello')
+  await rm(dir, { recursive: true, force: true })
+})
+
 test('skill and release engine copies stay synchronized with source', async () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
   const skillMain = await readFile(join(root, 'skill', 'vidsmith-video', 'SKILL.md'), 'utf8')
@@ -196,7 +213,7 @@ test('skill and release engine copies stay synchronized with source', async () =
   assert.equal(skillOpenCode, skillMain)
   assert.equal(skillRelease, skillMain)
 
-  const engineFiles = ['cli.js', 'brain.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'edit.js', 'eval.js', 'package.json']
+  const engineFiles = ['cli.js', 'brain.js', 'cache.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'edit.js', 'eval.js', 'package.json']
   for (const file of engineFiles) {
     const src = await readFile(join(root, 'engine', file), 'utf8')
     const rel = await readFile(join(root, 'release', 'vidsmith-skill-engine', 'engine', file), 'utf8')

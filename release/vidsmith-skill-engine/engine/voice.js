@@ -11,6 +11,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { estimateSeconds } from './brain.js'
+import { getCachedVoice, hashSceneKey, saveCachedVoice } from './cache.js'
 import { getAudioDuration } from './edit.js'
 
 const EDGE_VOICES = {
@@ -136,7 +137,7 @@ export function parseVttCues(vttText) {
   return cues
 }
 
-async function edgeTtsClips(scenes, voice, offsets, dir, runner) {
+async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') {
   const cfg = voice.edgeVoice
     ? { name: voice.edgeVoice, rate: voice.edgeRate || '+0%', pitch: voice.edgePitch || '+0Hz' }
     : (EDGE_VOICES[voice.id] || (voice.gender === 'Female' ? EDGE_VOICES.priya : EDGE_VOICES.aarav))
@@ -147,6 +148,14 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner) {
     const outPath = join(dir, file)
     const vttPath = join(dir, vttFile)
     const spoken = normalizeSpokenText(scenes[i].text)
+    const cacheKey = cacheDir ? hashSceneKey({ spoken, voice: cfg.name, rate: cfg.rate, pitch: cfg.pitch }) : ''
+    const hit = cacheKey ? await getCachedVoice(cacheDir, cacheKey) : null
+    if (hit) {
+      await writeFile(outPath, hit.buf)
+      clips.push({ offset: offsets[i], b64: hit.buf.toString('base64'), mime: hit.mime, file, cues: hit.cues, cached: true })
+      continue
+    }
+
     let lastErr
     const voiceCandidates = [cfg.name, ...(voice.gender === 'Male' ? ['en-US-AndrewMultilingualNeural'] : ['en-IN-NeerjaExpressiveNeural', 'en-US-AvaMultilingualNeural'])]
     for (const vName of voiceCandidates) {
@@ -172,6 +181,7 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner) {
     const buf = await readFile(outPath)
     const vttRaw = await readFile(vttPath, 'utf8').catch(() => '')
     const cues = parseVttCues(vttRaw)
+    if (cacheKey) await saveCachedVoice(cacheDir, cacheKey, { buf, mime: 'audio/mpeg', ext: 'mp3', cues })
     clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/mpeg', file, cues })
   }
   return { clips, note: `edge-tts neural voice "${cfg.name}" (${voice.gender}, ${voice.accentLabel || voice.label})`, log: '' }
@@ -276,13 +286,14 @@ async function offlineNeuralClips(scenes, voice, offsets, dir, runner) {
 /**
  * @param mode "auto" | "edge" | "piper" | "kokoro" | "sapi" | "elevenlabs" | "off"
  */
-export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiKey } = {}) {
+export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiKey, cache = true, cacheDir } = {}) {
   if (mode === 'off') return null
   const offsets = []
   let acc = 0
   for (const s of scenes) { offsets.push(acc); acc += estimateSeconds(s.text, voice.rate) }
 
   const dir = outDir || await mkdtemp(join(tmpdir(), 'vidsmith-voice-'))
+  const resolvedCache = cache === false ? '' : (cacheDir || join(homedir(), '.vidsmith', 'cache', 'voice'))
   await mkdir(dir, { recursive: true })
   // Remove stale audio clips from any prior run in the same folder
   for (const f of await readdir(dir).catch(() => [])) {
@@ -296,7 +307,7 @@ export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiK
     const runner = await detectEdgeTts()
     if (runner) {
       try {
-        res = await edgeTtsClips(scenes, voice, offsets, dir, runner)
+        res = await edgeTtsClips(scenes, voice, offsets, dir, runner, resolvedCache)
       } catch (e) {
         if (mode === 'edge') throw e
         console.log(`   ⚠️ edge-tts failed (${e.message.slice(0, 140)}) — trying fallback voice…`)
