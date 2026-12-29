@@ -2,14 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
-import { readFile, writeFile, rm } from 'node:fs/promises'
+import { readFile, writeFile, rm, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
   buildChapters, buildSrt, fixScript, generateDirections, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat,
 } from '../brain.js'
 import { detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, wavDuration } from '../voice.js'
 import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
-import { loadDataUri, parseArgs } from '../cli.js'
+import { inspectRepoForSpec, loadDataUri, parseArgs } from '../cli.js'
 import { captureTerminalCommands } from '../capture.js'
 import { getCachedVoice, hashSceneKey, saveCachedVoice } from '../cache.js'
 import { LOUDNORM_FILTER, hasAudioStream } from '../edit.js'
@@ -203,6 +203,28 @@ test('cache.js hashes scene keys and round-trips cached voice clips', async () =
   assert.deepEqual(hit.buf, payload)
   assert.equal(hit.cues[0].text, 'Hello')
   await rm(dir, { recursive: true, force: true })
+})
+
+test('inspectRepoForSpec detects Vite/Next dev script and metadata', async () => {
+  const dir = join(tmpdir(), `vidsmith-repo-inspect-${Date.now()}`)
+  await mkdir(dir, { recursive: true })
+  try {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({
+      name: 'awesome-app',
+      description: 'Fast AI search',
+      scripts: { dev: 'next dev' },
+      dependencies: { next: '15.0.0' },
+    }))
+    const info = await inspectRepoForSpec(dir)
+    assert.equal(info.idea, 'awesome-app: Fast AI search')
+    assert.equal(info.url, 'http://localhost:3000')
+    assert.match(info.cmd, /run dev/)
+    const parsed = parseArgs(['--all-formats', '--repo', 'https://github.com/a/b'])
+    assert.equal(parsed.flags['all-formats'], 'true')
+    assert.equal(parsed.flags.repo, 'https://github.com/a/b')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {

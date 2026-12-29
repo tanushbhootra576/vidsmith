@@ -5,8 +5,10 @@
 //   node cli.js run spec.json [--out DIR]
 //   node cli.js voices
 import { createInterface } from 'node:readline/promises'
+import { execFile } from 'node:child_process'
 import { stdin as input, stdout as output } from 'node:process'
-import { mkdir, readFile, writeFile, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -36,7 +38,7 @@ const pick = async (q, options, defIndex = 0) => {
   return hit || options[defIndex]
 }
 
-const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4'])
+const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4', 'all-formats', 'snap-beat', 'deterministic'])
 
 const MIME_TYPES = {
   '.png': 'image/png',
@@ -411,6 +413,50 @@ async function buildOutputs(spec, outDir) {
   return { outDir, score, files, eval: evalRes, spec: { ...brief, format, voice: voice.id, theme, frame, background } }
 }
 
+function execAsync(cmd, args, cwd) {
+  return new Promise((res, rej) => {
+    execFile(cmd, args, { cwd, timeout: 180000 }, (err, stdout, stderr) => {
+      if (err) rej(new Error(stderr || stdout || err.message))
+      else res(stdout)
+    })
+  })
+}
+
+export async function inspectRepoForSpec(repoDir, fallbackIdea = '') {
+  const pkg = await readFile(join(repoDir, 'package.json'), 'utf8').then((s) => JSON.parse(s)).catch(() => null)
+  const readme = await readFile(join(repoDir, 'README.md'), 'utf8').catch(() => '')
+  const h1 = readme.match(/^#\s+(.+)$/m)?.[1]?.trim() || ''
+  const name = pkg?.name || h1 || 'Project Demo'
+  const desc = pkg?.description || ''
+  const idea = fallbackIdea || (desc ? `${name}: ${desc.slice(0, 64)}` : `${name} Walkthrough`)
+  let cmd = ''
+  let url = ''
+  if (pkg?.scripts?.dev) {
+    cmd = `npm --prefix "${repoDir}" run dev`
+    const isNext = Boolean(pkg.dependencies?.next || pkg.devDependencies?.next || /\bnext\b/i.test(pkg.scripts.dev))
+    url = isNext ? 'http://localhost:3000' : 'http://localhost:5173'
+  } else if (pkg?.scripts?.start) {
+    cmd = `npm --prefix "${repoDir}" start`
+    url = 'http://localhost:3000'
+  }
+  return { idea, cmd, url, cwd: repoDir }
+}
+
+async function runFormats(spec, outDir, allFormats) {
+  if (!allFormats) return buildOutputs(spec, outDir)
+  const formats = [
+    { format: '16:9', dir: '16x9' },
+    { format: '9:16', dir: '9x16' },
+    { format: '1:1', dir: '1x1' },
+  ]
+  const results = []
+  for (const f of formats) {
+    console.log(`\n📐 Rendering ${f.format} -> ${join(outDir, f.dir)}`)
+    results.push(await buildOutputs({ ...spec, format: f.format }, join(outDir, f.dir)))
+  }
+  return results
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2)
   const { flags, positional } = parseArgs(rest)
@@ -453,16 +499,34 @@ async function main() {
     const spec = await interactiveSpec(flags)
     closeRl()
     const outDir = resolve(flags.out || join('vidsmith-output', slugify(spec.idea)))
-    await buildOutputs(spec, outDir)
+    await runFormats(spec, outDir, flags['all-formats'] === 'true')
     return
   }
 
   if (cmd === 'demo') {
-    const url = flags.url || positional
-    if (!url) { console.error('Usage: node cli.js demo --url http://localhost:5173 [--cmd "npm run dev"] [--mode launch|hackathon|tutorial|walkthrough] [--idea "..."] [--format 16:9] [--accent in|us|uk] [--gender male|female] [--theme editorial-light] [--frame clean|none] [--layout default|split] [--out DIR]'); process.exit(1) }
+    let url = flags.url || positional
+    let repoTmp = ''
+    let cmdLine = flags.cmd
+    let cwd = process.cwd()
+    let detectedIdea = flags.idea
+    if (flags.repo) {
+      repoTmp = await mkdtemp(join(tmpdir(), 'vidsmith-repo-'))
+      console.log(`📦 Cloning ${flags.repo}…`)
+      await execAsync('git', ['clone', '--depth', '1', flags.repo, repoTmp], process.cwd())
+      const info = await inspectRepoForSpec(repoTmp, flags.idea)
+      detectedIdea = detectedIdea || info.idea
+      cmdLine = cmdLine || info.cmd
+      url = url || info.url
+      cwd = info.cwd
+      if (cmdLine && await readFile(join(repoTmp, 'package.json'), 'utf8').catch(() => '')) {
+        console.log('📥 Installing repo dependencies…')
+        await execAsync('npm', ['install', '--silent'], repoTmp).catch(() => {})
+      }
+    }
+    if (!url && !flags.repo) { console.error('Usage: node cli.js demo (--url http://localhost:5173 | --repo <github-url>) [--cmd "npm run dev"] [--mode launch|hackathon|tutorial|walkthrough] [--idea "..."] [--format 16:9] [--all-formats] [--out DIR]'); closeRl(); process.exit(1) }
     const demoMode = flags.mode || 'launch'
     const spec = {
-      idea: flags.idea || `Live demo of ${url}`,
+      idea: detectedIdea || `Live demo of ${url}`,
       audience: flags.audience || 'developers and creators',
       platform: flags.platform || 'YouTube',
       format: flags.format || '16:9',
@@ -484,21 +548,27 @@ async function main() {
       badge: flags.badge === 'true',
       emojis: flags.emojis === 'true',
       voiceover: flags.voiceover || 'auto',
+      displayUrl: flags.repo || undefined,
       url,
-      cmd: flags.cmd,
+      cmd: cmdLine,
+      cwd,
     }
     closeRl()
     const outDir = resolve(flags.out || join('vidsmith-output', slugify(spec.idea)))
-    await buildOutputs(spec, outDir)
+    try {
+      await runFormats(spec, outDir, flags['all-formats'] === 'true')
+    } finally {
+      if (repoTmp) await rm(repoTmp, { recursive: true, force: true }).catch(() => {})
+    }
     return
   }
 
   if (cmd === 'run') {
-    if (!positional) { console.error('Usage: node cli.js run <spec.json> [--out DIR]'); process.exit(1) }
+    if (!positional) { console.error('Usage: node cli.js run <spec.json> [--all-formats] [--out DIR]'); closeRl(); process.exit(1) }
     const spec = JSON.parse(await readFile(positional, 'utf8'))
     closeRl()
     const outDir = resolve(flags.out || join('vidsmith-output', slugify(spec.idea)))
-    await buildOutputs(spec, outDir)
+    await runFormats(spec, outDir, flags['all-formats'] === 'true')
     return
   }
 
