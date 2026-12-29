@@ -12,6 +12,8 @@ dist
 dist-ssr
 sastra-output
 sastra-video
+vidsmith-output
+vidsmith-video
 *.local
 
 # Editor directories and files

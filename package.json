@@ -1,10 +1,10 @@
 {
-  "name": "sastra",
-  "private": true,
-  "version": "0.0.0",
+  "name": "vidsmith",
+  "private": false,
+  "version": "1.0.0",
   "type": "module",
   "bin": {
-    "sastra": "./engine/cli.js"
+    "vidsmith": "./engine/cli.js"
   },
   "scripts": {
     "dev": "vite",

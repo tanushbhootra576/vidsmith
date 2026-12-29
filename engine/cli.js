@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Sastra Studio CLI engine.
+// Vidsmith CLI engine.
 //   node cli.js create                         → interactive: asks clarifications, then renders
 //   node cli.js create --idea "..." --format portrait --voice zara --yes
 //   node cli.js run spec.json [--out DIR]
@@ -84,7 +84,7 @@ export function parseArgs(argv) {
 
 async function interactiveSpec(flags) {
   const nonInteractive = flags.yes === 'true'
-  if (!nonInteractive) console.log('\n🎬 Sastra CLI — let\'s clarify your video (Enter = default)\n')
+  if (!nonInteractive) console.log('\n🎬 Vidsmith CLI — let\'s clarify your video (Enter = default)\n')
   let idea = flags.idea || ''
   while (!idea.trim()) {
     if (nonInteractive) throw new Error('Missing --idea when using --yes')
@@ -261,7 +261,7 @@ async function buildOutputs(spec, outDir) {
   }
 
   const scriptTxt = [
-    'SASTRA CLI - SCRIPT',
+    'VIDSMITH - SCRIPT',
     `"${brief.idea}"`,
     `Platform: ${brief.platform} · Format: ${format} · Length target: ${brief.lengthSec}s · Voice: ${voice.name} (${voice.gender}, ${voice.label})`,
     `Viral score: ${score.overall}/100`,
@@ -383,7 +383,7 @@ async function buildOutputs(spec, outDir) {
   let primaryVideo = 'video.webm'
   try { if ((await stat(outMp4)).size > 0) primaryVideo = 'video.mp4' } catch { /* use webm */ }
 
-  await writeFile(join(outDir, 'embed.html'), `<figure class="sastra-video">\n  <video controls playsinline poster="preview.png" src="${primaryVideo}" style="width:100%;max-width:480px;border-radius:12px"></video>\n  <figcaption>${brief.idea.replace(/</g, '')}</figcaption>\n</figure>\n`)
+  await writeFile(join(outDir, 'embed.html'), `<figure class="vidsmith-video">\n  <video controls playsinline poster="preview.png" src="${primaryVideo}" style="width:100%;max-width:480px;border-radius:12px"></video>\n  <figcaption>${brief.idea.replace(/</g, '')}</figcaption>\n</figure>\n`)
   await writeFile(join(outDir, 'player.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brief.idea.replace(/</g, '')}</title><style>body{margin:0;background:#101014;color:#f4f4f5;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px}video{width:min(92vw,720px);border-radius:16px}h1{font-size:18px;text-align:center} .links{text-align:center;margin-top:12px} a{color:#ff4d24}</style></head><body><main><h1>${brief.idea.replace(/</g, '')}</h1><video controls playsinline poster="preview.png" src="${primaryVideo}"></video><p class="links"><a href="script.txt">Script</a> · <a href="captions.srt">Captions (.srt)</a> · <a href="POSTING.md">Posting checklist</a></p></main></body></html>`)
 
   const evalRes = await evaluateOutput(outDir)
@@ -422,7 +422,7 @@ async function main() {
   }
 
   if (cmd === 'voices') {
-    console.log('🎙️  Sastra voices (Indian, US, UK — Male & Female)\n')
+    console.log('🎙️  Vidsmith voices (Indian, US, UK — Male & Female)\n')
     VOICES.forEach((v) => console.log(`  ${v.id.padEnd(8)} ${v.name.padEnd(8)} ${v.gender.padEnd(7)} ${v.accentLabel.padEnd(15)} ${v.edgeVoice.padEnd(32)} ${v.label}`))
     closeRl()
     return
@@ -444,7 +444,7 @@ async function main() {
   if (cmd === 'create') {
     const spec = await interactiveSpec(flags)
     closeRl()
-    const outDir = resolve(flags.out || join('sastra-output', slugify(spec.idea)))
+    const outDir = resolve(flags.out || join('vidsmith-output', slugify(spec.idea)))
     await buildOutputs(spec, outDir)
     return
   }
@@ -480,7 +480,7 @@ async function main() {
       cmd: flags.cmd,
     }
     closeRl()
-    const outDir = resolve(flags.out || join('sastra-output', slugify(spec.idea)))
+    const outDir = resolve(flags.out || join('vidsmith-output', slugify(spec.idea)))
     await buildOutputs(spec, outDir)
     return
   }
@@ -489,12 +489,12 @@ async function main() {
     if (!positional) { console.error('Usage: node cli.js run <spec.json> [--out DIR]'); process.exit(1) }
     const spec = JSON.parse(await readFile(positional, 'utf8'))
     closeRl()
-    const outDir = resolve(flags.out || join('sastra-output', slugify(spec.idea)))
+    const outDir = resolve(flags.out || join('vidsmith-output', slugify(spec.idea)))
     await buildOutputs(spec, outDir)
     return
   }
 
-  console.log(`Sastra CLI engine (terminal-only, zero dashboard)
+  console.log(`Vidsmith CLI engine (terminal-only, zero dashboard)
 
 Usage:
   node cli.js create [--idea "..."] [--format portrait|landscape|square] [--accent in|us|uk] [--gender male|female] [--voice priya] [--theme editorial-light|clean-dark|warm-paper|forest-ink|slate-blue|none] [--frame clean|none|minimal|browser] [--bg solid|subtle-gradient|none] [--yes] [--out DIR]

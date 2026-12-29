@@ -1,4 +1,4 @@
-// Sastra real evaluator — probes rendered MP4 streams, checks audio loudness,
+// Vidsmith real evaluator — probes rendered MP4 streams, checks audio loudness,
 // extracts start/mid/end frames from the MP4, and audits script & visual config for AI slop.
 import { execFile } from 'node:child_process'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'

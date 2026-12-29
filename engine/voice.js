@@ -1,4 +1,4 @@
-// Sastra voiceover — per-scene audio clips for the renderer/editor.
+// Vidsmith voiceover — per-scene audio clips for the renderer/editor.
 // Modes: "auto" (tries free edge-tts neural voices first, falls back to Windows SAPI),
 //        "edge" (free Microsoft neural voices via edge-tts),
 //        "sapi" (Windows built-in voices, offline),
@@ -192,7 +192,7 @@ export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiK
   let acc = 0
   for (const s of scenes) { offsets.push(acc); acc += estimateSeconds(s.text, voice.rate) }
 
-  const dir = outDir || await mkdtemp(join(tmpdir(), 'sastra-voice-'))
+  const dir = outDir || await mkdtemp(join(tmpdir(), 'vidsmith-voice-'))
   await mkdir(dir, { recursive: true })
   // Remove stale audio clips from any prior run in the same folder
   for (const f of await readdir(dir).catch(() => [])) {

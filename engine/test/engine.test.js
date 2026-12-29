@@ -91,7 +91,7 @@ test('voice helpers normalize text and measure WAV/MP3 buffers', () => {
 })
 
 test('evaluateOutput fails cleanly when output directory is missing', async () => {
-  const missing = join(tmpdir(), `sastra-missing-${Date.now()}`)
+  const missing = join(tmpdir(), `vidsmith-missing-${Date.now()}`)
   const res = await evaluateOutput(missing)
   assert.equal(res.passed, false)
   assert.equal(res.checks[0].name, 'project.json')
@@ -121,7 +121,7 @@ test('resolveQuality and buildChapters format 1080p and YouTube timestamps', () 
 test('loadDataUri handles missing and valid asset files', async () => {
   assert.equal(await loadDataUri(''), null)
   assert.equal(await loadDataUri(join(tmpdir(), 'nonexistent-logo.png')), null)
-  const tmpPng = join(tmpdir(), `sastra-test-${Date.now()}.png`)
+  const tmpPng = join(tmpdir(), `vidsmith-test-${Date.now()}.png`)
   await writeFile(tmpPng, Buffer.from([137, 80, 78, 71]))
   try {
     const asset = await loadDataUri(tmpPng)
@@ -165,16 +165,16 @@ test('generateDirections returns 3 distinct creative video directions', () => {
 
 test('skill and release engine copies stay synchronized with source', async () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-  const skillMain = await readFile(join(root, 'skill', 'sastra-video', 'SKILL.md'), 'utf8')
-  const skillOpenCode = await readFile(join(root, '.opencode', 'skills', 'sastra-video', 'SKILL.md'), 'utf8')
-  const skillRelease = await readFile(join(root, 'release', 'sastra-skill-engine', 'skill', 'sastra-video', 'SKILL.md'), 'utf8')
+  const skillMain = await readFile(join(root, 'skill', 'vidsmith-video', 'SKILL.md'), 'utf8')
+  const skillOpenCode = await readFile(join(root, '.opencode', 'skills', 'vidsmith-video', 'SKILL.md'), 'utf8')
+  const skillRelease = await readFile(join(root, 'release', 'vidsmith-skill-engine', 'skill', 'vidsmith-video', 'SKILL.md'), 'utf8')
   assert.equal(skillOpenCode, skillMain)
   assert.equal(skillRelease, skillMain)
 
   const engineFiles = ['cli.js', 'brain.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'edit.js', 'eval.js', 'package.json']
   for (const file of engineFiles) {
     const src = await readFile(join(root, 'engine', file), 'utf8')
-    const rel = await readFile(join(root, 'release', 'sastra-skill-engine', 'engine', file), 'utf8')
-    assert.equal(rel, src, `release/sastra-skill-engine/engine/${file} is out of sync with engine/${file}`)
+    const rel = await readFile(join(root, 'release', 'vidsmith-skill-engine', 'engine', file), 'utf8')
+    assert.equal(rel, src, `release/vidsmith-skill-engine/engine/${file} is out of sync with engine/${file}`)
   }
 })

@@ -1,5 +1,5 @@
 <#
-  Sastra voiceover synth (Windows SAPI).
+  Vidsmith voiceover synth (Windows SAPI).
   Reads a manifest JSON: { gender, voiceName, sapiRate, scenes: [{ file, text }] }
   Writes one .wav per scene into OutDir using the selected installed voice.
 #>

@@ -113,7 +113,7 @@ export async function exportVideo({ scenes, format, rate, onProgress }: ExportPa
       ctx.fillStyle = muted
       ctx.font = `700 ${Math.round(W * 0.026)}px Archivo, sans-serif`
       ctx.textAlign = 'left'
-      ctx.fillText(`SASTRA STUDIO`, W * 0.07, H * 0.07)
+      ctx.fillText(`VIDSMITH`, W * 0.07, H * 0.07)
       ctx.textAlign = 'right'
       ctx.fillText(active.role.toUpperCase(), W * 0.93, H * 0.07)
 

@@ -62,7 +62,7 @@ const starterBrief: BriefInput = {
 
 const starterScenes = generateScriptOffline(starterBrief)
 
-const saved = load<Partial<StudioState>>('sastra-project', {})
+const saved = load<Partial<StudioState>>('vidsmith-project', {})
 
 export const useStudio = create<StudioState>((set, get) => ({
   tab: 'create',
@@ -84,13 +84,13 @@ export const useStudio = create<StudioState>((set, get) => ({
   captionScale: saved.captionScale ?? 1,
   social: saved.social ?? null,
   changeLog: saved.changeLog ?? [],
-  settings: load<ProviderSettings>('sastra-settings', defaultSettings),
+  settings: load<ProviderSettings>('vidsmith-settings', defaultSettings),
 
   set: (patch) => {
     set(patch)
     const s = get()
     try {
-      localStorage.setItem('sastra-project', JSON.stringify({
+      localStorage.setItem('vidsmith-project', JSON.stringify({
         idea: s.idea, audience: s.audience, tone: s.tone, platform: s.platform, goal: s.goal,
         format: s.format, lengthSec: s.lengthSec, plan: s.plan, hooks: s.hooks, scenes: s.scenes,
         selectedHook: s.selectedHook, voiceId: s.voiceId, rate: s.rate, pitch: s.pitch,
@@ -131,6 +131,6 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   saveSettings: (settings) => {
     set({ settings })
-    try { localStorage.setItem('sastra-settings', JSON.stringify(settings)) } catch { /* noop */ }
+    try { localStorage.setItem('vidsmith-settings', JSON.stringify(settings)) } catch { /* noop */ }
   },
 }))

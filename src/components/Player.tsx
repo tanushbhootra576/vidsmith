@@ -105,7 +105,7 @@ export default function Player({ compact = false }: { compact?: boolean }) {
         ) : null}
         <div className="relative flex h-full flex-col p-5">
           <div className="flex items-center justify-between text-[10px] font-bold tracking-widest" style={{ color: scene.imageSeed ? '#e4e4e7' : theme.muted }}>
-            <span>SASTRA STUDIO</span>
+            <span>VIDSMITH</span>
             <span>{scene.role.toUpperCase()} · {sceneIdx + 1}/{scenes.length}</span>
           </div>
 

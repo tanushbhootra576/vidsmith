@@ -1,4 +1,4 @@
-// Sastra FFmpeg editor — mixes per-scene voiceover clips, burns styled captions,
+// Vidsmith FFmpeg editor — mixes per-scene voiceover clips, burns styled captions,
 // and exports universal H.264/AAC MP4 (free, local, zero API keys).
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'

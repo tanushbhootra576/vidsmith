@@ -63,7 +63,7 @@ export function planTask(task: string, startUrl: string): AgentStep[] {
 
 export function toPlaywright(steps: AgentStep[], taskName: string): string {
   const lines: string[] = [
-    `// Sastra Studio — generated browser automation`,
+    `// Vidsmith — generated browser automation`,
     `// Task: ${taskName}`,
     `// Run:  npx playwright install chromium   (once)`,
     `//       npx playwright test agent.spec.ts --headed`,

@@ -1,11 +1,11 @@
 {
-  "name": "sastra-engine",
+  "name": "vidsmith-engine",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Sastra Studio CLI engine — plan, script, check/fix and render short videos from a spec.",
+  "description": "Vidsmith CLI engine — script, voice, record, caption, master and verify videos from the terminal.",
   "bin": {
-    "sastra": "./cli.js"
+    "vidsmith": "./cli.js"
   },
   "scripts": {
     "start": "node cli.js"

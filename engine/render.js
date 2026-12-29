@@ -1,4 +1,4 @@
-// Sastra renderer — headless Chromium composites scenes, live screen recording,
+// Vidsmith renderer — headless Chromium composites scenes, live screen recording,
 // cursor & zoom, captions, optional ambient audio, and Web Audio voiceover into video.webm.
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
@@ -471,7 +471,7 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
     ctx.font = '700 22px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
     ctx.fillText(String(st.label || ''), x + w / 2, y + h / 2 + 58);
   } else if (vt === 'text-mask') {
-    var maskLabel = String(active.headline || active.text || 'SASTRA').toUpperCase();
+    var maskLabel = String(active.headline || active.text || 'VIDSMITH').toUpperCase();
     var mCanvas = document.createElement('canvas');
     mCanvas.width = Math.max(1, Math.round(w));
     mCanvas.height = Math.max(1, Math.round(h));
@@ -1104,7 +1104,7 @@ drawAt(0.5);
 
 export async function launchBrowser() {
   const attempts = [
-    ...(process.env.SASTRA_BROWSER ? [() => chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'], executablePath: process.env.SASTRA_BROWSER })] : []),
+    ...(process.env.VIDSMITH_BROWSER ? [() => chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'], executablePath: process.env.VIDSMITH_BROWSER })] : []),
     () => chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'] }),
     () => chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'], channel: 'msedge' }),
     () => chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'], channel: 'chrome' }),
@@ -1115,7 +1115,7 @@ export async function launchBrowser() {
   for (const attempt of attempts) {
     try { return await attempt() } catch (e) { lastErr = e }
   }
-  throw new Error(`No usable browser for rendering. Run "npx playwright install chromium" in the engine folder, or set SASTRA_BROWSER to a Chrome/Edge path. (${lastErr?.message || 'unknown error'})`)
+  throw new Error(`No usable browser for rendering. Run "npx playwright install chromium" in the engine folder, or set VIDSMITH_BROWSER to a Chrome/Edge path. (${lastErr?.message || 'unknown error'})`)
 }
 
 export async function renderVideo({

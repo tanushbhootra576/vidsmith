@@ -1,4 +1,4 @@
-// Sastra app screen recorder — launches an optional dev command, records a live
+// Vidsmith app screen recorder — launches an optional dev command, records a live
 // web app via Playwright's recordVideo, syncs steps to scene durations,
 // tracks cursor/click coordinates for Screen Studio-style zoom & ripples,
 // and saves the raw screen capture (.webm).
@@ -160,7 +160,7 @@ async function autoShowcase(page, durationSec) {
  */
 export async function captureApp({ url, cmd, steps = [], sceneDurations = [], format = '16:9', quality = '720p', durationSec = 20, outVideo, outPreview }) {
   let server = null
-  const tmpDir = await mkdtemp(join(tmpdir(), 'sastra-cap-'))
+  const tmpDir = await mkdtemp(join(tmpdir(), 'vidsmith-cap-'))
   const events = []
   try {
     if (cmd) {

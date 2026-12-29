@@ -1,4 +1,4 @@
-// Sastra brain — offline viral script engine (CLI port of the web studio logic).
+// Vidsmith brain — offline script engine (CLI port of the web studio logic).
 // No API keys needed. Structure mirrors src/lib/viral.ts so results match the web app.
 
 export const THEMES = [
