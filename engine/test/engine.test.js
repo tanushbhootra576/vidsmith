@@ -10,6 +10,7 @@ import {
 import { detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, wavDuration } from '../voice.js'
 import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
 import { loadDataUri, parseArgs } from '../cli.js'
+import { captureTerminalCommands } from '../capture.js'
 import { LOUDNORM_FILTER, hasAudioStream } from '../edit.js'
 
 test('resolveVoice selects Indian, US, and UK male/female voices', () => {
@@ -178,6 +179,13 @@ test('parseVttCues parses WebVTT timestamps and buildSrt uses exact cues', () =>
 test('detectOfflineNeural probes safely without throwing', async () => {
   const res = await detectOfflineNeural()
   assert.ok(res === null || (typeof res.kind === 'string' && typeof res.cmd === 'string'))
+})
+
+test('captureTerminalCommands executes real commands and captures stdout', async () => {
+  const lines = await captureTerminalCommands(['node -e "console.log(\'vidsmith-live-ok\')"'])
+  assert.equal(lines[0].kind, 'cmd')
+  assert.equal(lines[1].kind, 'out')
+  assert.equal(lines[1].text, 'vidsmith-live-ok')
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {

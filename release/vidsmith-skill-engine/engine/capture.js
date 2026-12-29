@@ -155,6 +155,29 @@ async function autoShowcase(page, durationSec) {
   }
 }
 
+export async function captureTerminalCommands(commands = [], { cwd, timeoutMs = 15000 } = {}) {
+  const lines = []
+  for (const rawCmd of commands) {
+    const cmd = String(rawCmd || '').trim()
+    if (!cmd) continue
+    lines.push({ kind: 'cmd', text: cmd })
+    const out = await new Promise((resolve) => {
+      const child = spawn(cmd, { shell: true, cwd: cwd || process.cwd(), timeout: timeoutMs })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (d) => { stdout += d.toString() })
+      child.stderr.on('data', (d) => { stderr += d.toString() })
+      child.on('error', (err) => resolve({ code: 1, stdout: '', stderr: err.message }))
+      child.on('close', (code) => resolve({ code: code ?? 0, stdout, stderr }))
+    })
+    const outLines = out.stdout.replace(/\r/g, '').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(0, 5)
+    const errLines = out.stderr.replace(/\r/g, '').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(0, 3)
+    outLines.forEach((l) => lines.push({ kind: 'out', text: l.slice(0, 72) }))
+    if (out.code !== 0) errLines.forEach((l) => lines.push({ kind: 'err', text: l.slice(0, 72) }))
+  }
+  return lines
+}
+
 /**
  * Record a live web app session to `outVideo` (.webm) and return cursor/zoom `events`.
  */

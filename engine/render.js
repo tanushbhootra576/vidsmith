@@ -432,22 +432,31 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
   ctx.stroke();
 
   if (vt === 'terminal') {
-    var cmds = Array.isArray(active.commands) && active.commands.length ? active.commands : [active.text || 'npm run video'];
-    var totalChars = cmds.reduce(function(n, c){ return n + String(c).length; }, 0);
-    var shownChars = Math.floor(Math.min(1, local / Math.max(1.2, dur * 0.72)) * totalChars);
-    ctx.font = '600 18px "JetBrains Mono", Consolas, monospace';
+    var termItems = Array.isArray(active.terminalLines) && active.terminalLines.length
+      ? active.terminalLines
+      : (Array.isArray(active.commands) && active.commands.length ? active.commands : [active.text || 'npm run video']).map(function(c){ return { kind: 'cmd', text: String(c) }; });
+    var totalChars = termItems.reduce(function(n, item){ return n + String(item.text).length; }, 0);
+    var shownChars = Math.floor(Math.min(1, local / Math.max(1.0, dur * 0.72)) * totalChars);
+    ctx.font = '600 17px "JetBrains Mono", Consolas, monospace';
     ctx.textAlign = 'left';
-    var cy = y + 48;
+    var cy = y + 44;
     var acc = 0;
-    for (var i = 0; i < cmds.length; i++) {
-      var line = String(cmds[i]);
+    for (var i = 0; i < termItems.length && cy < y + h - 20; i++) {
+      var item = termItems[i];
+      var line = String(item.text || '');
       var take = Math.max(0, Math.min(line.length, shownChars - acc));
       acc += line.length;
-      ctx.fillStyle = accent;
-      ctx.fillText('$', x + 28, cy);
-      ctx.fillStyle = '#f4f4f5';
-      ctx.fillText(line.slice(0, take) + (take < line.length && take > 0 ? '_' : ''), x + 52, cy);
-      cy += 36;
+      if (take <= 0 && i > 0) break;
+      if (item.kind === 'cmd') {
+        ctx.fillStyle = accent;
+        ctx.fillText('$', x + 26, cy);
+        ctx.fillStyle = '#f4f4f5';
+        ctx.fillText(line.slice(0, take) + (take < line.length ? '_' : ''), x + 48, cy);
+      } else {
+        ctx.fillStyle = item.kind === 'err' ? '#ef4444' : '#a1a1aa';
+        ctx.fillText(line.slice(0, take), x + 26, cy);
+      }
+      cy += 30;
     }
   } else if (vt === 'diagram') {
     var nodes = Array.isArray(active.nodes) && active.nodes.length ? active.nodes.slice(0, 4) : ['Client', 'API', 'Vector DB', 'LLM'];

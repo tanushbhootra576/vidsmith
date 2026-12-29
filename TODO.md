@@ -36,7 +36,7 @@
 
 - [x] **Task 16: Exact word-level caption sync (`edge-tts --write-subtitles` WebVTT cue parser)**
 - [x] **Task 17: Offline neural TTS adapter (`piper` / `kokoro` fallback before SAPI)**
-- [ ] **Task 18: Live CLI / backend execution capture (`captureTerminalCommands`)**
+- [x] **Task 18: Live CLI / backend execution capture (`captureTerminalCommands`)**
 - [ ] **Task 19: Segment-level hash caching (`engine/cache.js` + `voice.js`)**
 - [ ] **Task 20: Multi-format batch export (`--all-formats`) & `--repo` auto-demo**
 - [ ] **Task 21: Interactive click-to-edit review mode (`vidsmith review <out-dir>`)**

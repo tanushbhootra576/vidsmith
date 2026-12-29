@@ -13,7 +13,7 @@ import {
   VOICES, buildChapters, buildHooks, buildSrt, estimateSeconds, fixScript, generateDirections, generatePlan,
   generateScript, normalizeAccent, normalizeFormat, normalizeGender, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat, socialCaption,
 } from './brain.js'
-import { captureApp } from './capture.js'
+import { captureApp, captureTerminalCommands } from './capture.js'
 import { editVideo, hasFfmpeg } from './edit.js'
 import { evaluateOutput } from './eval.js'
 import { renderVideo, renderVideoDeterministic } from './render.js'
@@ -225,6 +225,14 @@ async function buildOutputs(spec, outDir) {
 
   if (spec.photos === true && !spec.url) {
     scenes = scenes.map((s, i) => ({ ...s, imageSeed: `${slugify(brief.idea)}-${i}` }))
+  }
+
+  for (const sc of scenes) {
+    if (Array.isArray(sc.liveCommands) && sc.liveCommands.length > 0) {
+      console.log(`💻 Capturing live terminal output (${sc.liveCommands[0]})…`)
+      sc.visualType = 'terminal'
+      sc.terminalLines = await captureTerminalCommands(sc.liveCommands, { cwd: spec.cwd || process.cwd() })
+    }
   }
 
   // Voiceover clips (mixed into the video by the renderer/editor)
