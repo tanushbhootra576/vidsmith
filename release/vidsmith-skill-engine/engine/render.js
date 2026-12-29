@@ -4,25 +4,46 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { THEMES, estimateSeconds, themeById } from './brain.js'
-import { encodeFramesToMp4 } from './edit.js'
+import { encodeFramesToMp4, synthesizeMusicWav } from './edit.js'
 
-function sizeFor(format, quality = '720p') {
-  if (format === '16:9') return quality === '1080p' ? [1920, 1080] : [1280, 720]
-  if (format === '1:1') return [1080, 1080]
-  return [1080, 1920]
+export function videoSize(format, quality = '720p') {
+  const hd = String(quality).toLowerCase() === '1080p'
+  if (format === '16:9') return hd ? [1920, 1080] : [1280, 720]
+  if (format === '1:1') return hd ? [1080, 1080] : [720, 720]
+  return hd ? [1080, 1920] : [720, 1280]
 }
 
 function serveFile(filePath) {
   return new Promise((resolve, reject) => {
-    const srv = createServer(async (_req, res) => {
+    const srv = createServer(async (req, res) => {
       try {
         const buf = await readFile(filePath)
-        res.writeHead(200, {
+        const headers = {
           'Content-Type': 'video/webm',
-          'Content-Length': buf.length,
           'Accept-Ranges': 'bytes',
           'Access-Control-Allow-Origin': '*',
-        })
+        }
+        const range = req.headers.range
+        if (range) {
+          const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim())
+          if (!m || (m[1] === '' && m[2] === '')) {
+            res.writeHead(416, { ...headers, 'Content-Range': `bytes */${buf.length}` })
+            res.end()
+            return
+          }
+          let start = m[1] === '' ? Math.max(0, buf.length - Number(m[2])) : Number(m[1])
+          let end = m[1] === '' || m[2] === '' ? buf.length - 1 : Number(m[2])
+          start = Math.max(0, Math.min(start, buf.length - 1))
+          end = Math.max(start, Math.min(end, buf.length - 1))
+          res.writeHead(206, {
+            ...headers,
+            'Content-Range': `bytes ${start}-${end}/${buf.length}`,
+            'Content-Length': end - start + 1,
+          })
+          res.end(buf.subarray(start, end + 1))
+          return
+        }
+        res.writeHead(200, { ...headers, 'Content-Length': buf.length })
         res.end(buf)
       } catch (e) {
         res.writeHead(404)
@@ -63,7 +84,7 @@ function pageHtml({
   logoDataUrl = '',
   musicTrack = null,
 }) {
-  const [W, H] = sizeFor(format, quality)
+  const [W, H] = videoSize(format, quality)
   const resolvedTheme = themeById(theme, customTheme)
   const payload = JSON.stringify({
     scenes,
@@ -93,8 +114,6 @@ function pageHtml({
   }).replace(/</g, '\\u003c')
 
   return `<!doctype html><html><head><meta charset="utf-8">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700;800;900&display=swap">
 <style>html,body{margin:0;background:#000}canvas{display:block}</style></head>
 <body><canvas id="c" width="${W}" height="${H}"></canvas>
 <script>
@@ -117,11 +136,16 @@ function isDarkColor(hex){
   return (r*299+g*587+b*114)/1000 < 128;
 }
 
+function snapDur(d){
+  if (!CFG.snapToBeat) return d;
+  var step = (60 / Math.max(60, CFG.bpm || 120)) * 2;
+  return Math.max(step, Math.ceil(Math.max(0.1, d) / step) * step);
+}
 let sceneDurations = CFG.scenes.map((s, idx) => (CFG.clips[idx] && CFG.clips[idx].duration) ? CFG.clips[idx].duration : est(s.text));
 let sceneOffsets = [];
 let total = 0;
 function recomputeTimings(durs){
-  sceneDurations = durs;
+  sceneDurations = durs.map(snapDur);
   sceneOffsets = [];
   var acc = 0;
   for (var i=0; i<sceneDurations.length; i++){ sceneOffsets.push(acc); acc += sceneDurations[i]; }
@@ -131,20 +155,55 @@ recomputeTimings(sceneDurations);
 
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
-const IMAGES = new Map();
 let screenVid = null;
 let logoImg = null;
 
+function seedNum(s){
+  var h = 2166136261;
+  var str = String(s || 'vidsmith');
+  for (var i=0;i<str.length;i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return Math.abs(h);
+}
+
+function drawProceduralArt(seed, theme){
+  var n = seedNum(seed);
+  var a = ((n % 360) * Math.PI) / 180;
+  var g = ctx.createLinearGradient(0, 0, CFG.W, CFG.H);
+  g.addColorStop(0, theme.accent);
+  g.addColorStop(0.52, theme.bg);
+  g.addColorStop(1, theme.bg);
+  ctx.save();
+  ctx.globalAlpha = 0.52;
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, CFG.W, CFG.H);
+  ctx.globalAlpha = 0.22;
+  for (var i=0;i<4;i++){
+    var cx = CFG.W * (0.15 + ((n >> (i * 3)) % 70) / 100);
+    var cy = CFG.H * (0.15 + ((n >> (i * 4 + 1)) % 70) / 100);
+    var rad = Math.max(CFG.W, CFG.H) * (0.16 + (i * 0.07));
+    var rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+    rg.addColorStop(0, i % 2 ? theme.accent : theme.muted);
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 0.12;
+  ctx.strokeStyle = theme.fg;
+  ctx.lineWidth = Math.max(2, CFG.W * 0.002);
+  for (var l=0;l<7;l++){
+    var x = CFG.W * (0.1 + l * 0.14) + Math.cos(a + l) * CFG.W * 0.04;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + Math.sin(a + l * 0.7) * CFG.W * 0.18, CFG.H);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function preloadMedia(){
-  var jobs = CFG.scenes.filter(function(s){return s.imageSeed;}).map(function(s){
-    return new Promise(function(resolve){
-      var im = new Image(); im.crossOrigin = 'anonymous';
-      var timer = setTimeout(function(){ resolve(); }, 9000);
-      im.onload = function(){ IMAGES.set(s.id, im); clearTimeout(timer); resolve(); };
-      im.onerror = function(){ clearTimeout(timer); resolve(); };
-      im.src = 'https://picsum.photos/seed/' + encodeURIComponent(s.imageSeed) + '/' + CFG.W + '/' + CFG.H;
-    });
-  });
+  var jobs = [];
   if (CFG.logoDataUrl) {
     jobs.push(new Promise(function(resolve){
       var im = new Image();
@@ -904,21 +963,11 @@ function drawAt(elapsed){
     return;
   }
   drawBackdrop(theme);
-
-  var img = IMAGES.get(active.id);
-  if (img) {
-    ctx.globalAlpha = 0.45;
-    var sc = Math.max(CFG.W/img.width, CFG.H/img.height);
-    var dw = img.width*sc, dh = img.height*sc;
-    ctx.drawImage(img, (CFG.W-dw)/2, (CFG.H-dh)/2, dw, dh);
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = 'rgba(0,0,0,0.42)';
-    ctx.fillRect(0, 0, CFG.W, CFG.H);
-  }
+  if (active.imageSeed) drawProceduralArt(active.imageSeed, theme);
 
   var isRawBlack = (CFG.background === 'none' || theme.id === 'none');
-  var fg = img ? '#ffffff' : ((isRawBlack && isDarkColor(theme.fg)) ? '#ffffff' : theme.fg);
-  var muted = img ? '#d4d4d8' : ((isRawBlack && isDarkColor(theme.fg)) ? '#a1a1aa' : theme.muted);
+  var fg = (isRawBlack && isDarkColor(theme.fg)) ? '#ffffff' : theme.fg;
+  var muted = (isRawBlack && isDarkColor(theme.fg)) ? '#a1a1aa' : theme.muted;
   var padX = isLand ? CFG.W * 0.1 : CFG.W * 0.085;
   var maxW = CFG.W - padX * 2;
 
@@ -1140,7 +1189,7 @@ export async function renderVideo({
   scenes, format, rate = 1, clips = [], events = [],
   screenVideoPath = '', idea = '', appUrl = '', captionStyle = 'clean',
   theme = 'editorial-light', customTheme = null, background = 'solid',
-  frame = 'clean', badge = false, emojis = false, music = 'off', layout = 'default',
+  frame = 'clean', badge = false, emojis = false, music = 'off', bpm = 120, snapToBeat = false, layout = 'default',
   quality = '720p', fps = 30, screenStartOffset = 0, logoDataUrl = '', musicTrack = null,
   outVideo, outPreview, outThumbnail, onProgress,
 }) {
@@ -1158,14 +1207,16 @@ export async function renderVideo({
     await page.waitForTimeout(400)
     await page.evaluate(() => window.__preload()).catch(() => {})
 
+    const totalSec = scenes.reduce((n, s, i) => n + ((clips[i] && clips[i].duration) ? clips[i].duration : estimateSeconds(s.text, rate)), 0)
     if (outThumbnail) {
-      await page.evaluate(() => window.__drawAt(0.8))
+      await page.evaluate((t) => window.__drawAt(t), Math.min(0.8, totalSec * 0.2))
       await page.waitForTimeout(120)
       await page.locator('canvas').screenshot({ path: outThumbnail })
     }
 
     if (outPreview) {
-      await page.evaluate(() => window.__drawAt(screenVid ? Math.min(4.0, total * 0.4) : 1.2))
+      const previewT = Math.min(screenVideoPath ? 4.0 : 1.2, Math.max(0.1, totalSec * 0.4))
+      await page.evaluate((t) => window.__drawAt(t), previewT)
       await page.waitForTimeout(150)
       await page.locator('canvas').screenshot({ path: outPreview })
     }
@@ -1196,13 +1247,20 @@ export async function renderVideoDeterministic({
   scenes, format, rate = 1, clips = [], voiceDir = '', events = [],
   idea = '', appUrl = '', captionStyle = 'clean',
   theme = 'editorial-light', customTheme = null, background = 'solid',
-  frame = 'clean', badge = false, emojis = false, music = 'off', layout = 'default',
-  quality = '720p', fps = 30, logoDataUrl = '',
+  frame = 'clean', badge = false, emojis = false, music = 'off', bpm = 120, snapToBeat = false, layout = 'default',
+  quality = '720p', fps = 30, logoDataUrl = '', musicTrack = null,
   outMp4, outPreview, outThumbnail, onProgress,
 }) {
-  const [W, H] = sizeFor(format, quality)
-  const totalSec = scenes.reduce((n, s, i) => n + ((clips[i] && clips[i].duration) ? clips[i].duration : estimateSeconds(s.text, rate)), 0)
+  const [W, H] = videoSize(format, quality)
+  const safeBpm = Math.max(60, Math.min(200, Number(bpm) || 120))
+  const beatStep = (60 / safeBpm) * 2
+  const snapped = (d) => (snapToBeat ? Math.max(beatStep, Math.ceil(Math.max(0.1, d) / beatStep) * beatStep) : d)
+  const sceneDurations = scenes.map((s, i) => snapped((clips[i] && clips[i].duration) ? clips[i].duration : estimateSeconds(s.text, rate)))
+  const sceneOffsets = []
+  let totalSec = 0
+  for (const d of sceneDurations) { sceneOffsets.push(totalSec); totalSec += d }
   const totalFrames = Math.max(1, Math.ceil(totalSec * fps))
+  const musicWav = music && music !== 'off' ? synthesizeMusicWav({ music, bpm: safeBpm, durationSec: totalSec, sceneOffsets }) : null
   const browser = await launchBrowser()
   try {
     const page = await browser.newPage({ viewport: { width: W, height: H } })
@@ -1211,14 +1269,14 @@ export async function renderVideoDeterministic({
       scenes, format, rate, clips, events,
       screenVideoUrl: '',
       idea, appUrl, captionStyle,
-      theme, customTheme, background, frame, badge, emojis, music, layout, quality, fps,
-      logoDataUrl,
+      theme, customTheme, background, frame, badge, emojis, music, bpm: safeBpm, snapToBeat, layout, quality, fps,
+      logoDataUrl, musicTrack,
     }), { waitUntil: 'load' })
     await page.waitForTimeout(300)
     await page.evaluate(() => window.__preload()).catch(() => {})
 
     if (outThumbnail) {
-      await page.evaluate(() => window.__drawAt(0.8))
+      await page.evaluate((t) => window.__drawAt(t), Math.min(0.8, totalSec * 0.2))
       await page.locator('canvas').screenshot({ path: outThumbnail })
     }
     if (outPreview) {
@@ -1233,6 +1291,8 @@ export async function renderVideoDeterministic({
       clips,
       voiceDir,
       durationSec: totalSec,
+      musicWav,
+      musicTrack,
       outMp4,
       writeFrames: async (pushFrame) => {
         for (let f = 0; f < totalFrames; f++) {

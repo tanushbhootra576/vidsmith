@@ -10,8 +10,18 @@ export interface AgentStep {
   note: string
 }
 
-function quoted(s: string): string {
-  return s.replace(/"/g, "'").trim()
+/** Quote any value as a safe TypeScript string literal. */
+function lit(value: string): string {
+  return JSON.stringify(value)
+}
+
+/** Escape a value for use inside a RegExp(...) literal string. */
+function regexSource(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function cleanQuoted(value: string): string {
+  return value.trim().replace(/^["'“”]+|["'“”]+$/g, '').trim()
 }
 
 export function planTask(task: string, startUrl: string): AgentStep[] {
@@ -22,94 +32,127 @@ export function planTask(task: string, startUrl: string): AgentStep[] {
   const text = task.trim()
   const lower = text.toLowerCase()
 
-  const searchMatch = lower.match(/search(?: for)?\s+(.+?)(?:\s+on\s+|\s+and\s+|$)/)
+  const searchMatch = text.match(/search(?:\s+for)?\s+(.+?)(?:\s+on\s+[A-Za-z]+|\s+and\s+|$)/i)
   if (searchMatch) {
-    const q = text.slice(lower.indexOf(searchMatch[1]), lower.indexOf(searchMatch[1]) + searchMatch[1].length)
-    steps.push({ id: uid(), kind: 'fill', target: 'search box', value: q, note: `Type "${q}" into the search box` })
-    steps.push({ id: uid(), kind: 'press', target: 'Enter', value: 'Enter', note: 'Submit the search' })
-    steps.push({ id: uid(), kind: 'wait', target: 'results', value: '2000', note: 'Wait for results to load' })
+    const q = cleanQuoted(searchMatch[1])
+    if (q) {
+      steps.push({ id: uid(), kind: 'fill', target: 'search box', value: q, note: `Type "${q}" into the search box` })
+      steps.push({ id: uid(), kind: 'press', target: 'Enter', value: 'Enter', note: 'Submit the search' })
+      steps.push({ id: uid(), kind: 'wait', target: 'results', value: '2000', note: 'Wait for results to load' })
+    }
   }
 
-  const typeMatch = lower.match(/type\s+(.+?)\s+(?:in|into)\s+(.+?)(?:\s+and\s+|$)/)
+  const typeMatch = text.match(/\btype\s+(.+?)\s+(?:in|into)\s+(.+?)(?:\s+and\s+|$)/i)
   if (typeMatch) {
-    steps.push({ id: uid(), kind: 'fill', target: typeMatch[2], value: typeMatch[1], note: `Fill ${typeMatch[2]} with "${typeMatch[1]}"` })
+    const value = cleanQuoted(typeMatch[1])
+    const target = cleanQuoted(typeMatch[2])
+    steps.push({ id: uid(), kind: 'fill', target, value, note: `Fill ${target} with "${value}"` })
   }
 
-  const clickMatch = lower.match(/click\s+(?:on\s+)?(.+?)(?:\s+and\s+|$)/)
-  if (clickMatch && !/screenshot|record/.test(clickMatch[1])) {
-    steps.push({ id: uid(), kind: 'click', target: clickMatch[1], value: '', note: `Click "${clickMatch[1]}"` })
-    steps.push({ id: uid(), kind: 'wait', target: 'page', value: '1500', note: 'Wait for the click result' })
+  const clickMatch = text.match(/\bclick\s+(?:on\s+)?(.+?)(?:\s+and\s+|$)/i)
+  if (clickMatch) {
+    const target = cleanQuoted(clickMatch[1]).replace(/[.,;]$/, '')
+    if (target && !/screenshot|record|capture|snap/i.test(target)) {
+      steps.push({ id: uid(), kind: 'click', target, value: '', note: `Click "${target}"` })
+      steps.push({ id: uid(), kind: 'wait', target: 'page', value: '1500', note: 'Wait for the click result' })
+    }
   }
 
-  if (/scroll/.test(lower)) {
+  if (/\bscroll\b/i.test(lower)) {
     steps.push({ id: uid(), kind: 'scroll', target: 'page down', value: '800', note: 'Scroll down to reveal more content' })
   }
-  if (/screenshot|capture|snap/.test(lower)) {
+  if (/screenshot|capture|snap/i.test(lower)) {
     steps.push({ id: uid(), kind: 'screenshot', target: 'full page', value: '', note: 'Take a screenshot of the current page' })
   }
-  if (/record|video/.test(lower)) {
+  if (/\brecord\b|\bvideo\b/i.test(lower)) {
     steps.push({ id: uid(), kind: 'record', target: 'session video', value: '', note: 'Record the browsing session as video' })
   }
-  if (/log ?in|sign ?in/.test(lower)) {
-    steps.push({ id: uid(), kind: 'note', target: 'credentials', value: '', note: 'Login needs credentials — the Playwright script pauses ( headed ) so you can log in manually once.' })
+  if (/\blog ?in\b|\bsign ?in\b/i.test(lower)) {
+    steps.push({ id: uid(), kind: 'note', target: 'credentials', value: '', note: 'Login needs credentials. The Playwright script runs headed; sign in manually in that window, then continue.' })
   }
 
   if (steps.length === 1) {
-    steps.push({ id: uid(), kind: 'note', target: 'task', value: text, note: 'Task understood at a high level. Edit steps below, then generate the Playwright script.' })
+    steps.push({ id: uid(), kind: 'note', target: 'task', value: text, note: 'Task captured at a high level. Edit the steps below, then export the Playwright script.' })
   }
   steps.push({ id: uid(), kind: 'screenshot', target: 'full page', value: '', note: 'Final screenshot as proof' })
   return steps
 }
 
+function fieldSelector(target: string): string {
+  if (/search/i.test(target)) {
+    return `page.getByRole('searchbox').or(page.getByPlaceholder(/search/i)).first()`
+  }
+  const re = regexSource(target)
+  return `page.getByLabel(new RegExp(${lit(re)}, 'i')).or(page.getByPlaceholder(new RegExp(${lit(re)}, 'i'))).first()`
+}
+
+function clickSelector(target: string): string {
+  const re = regexSource(target)
+  return `page.getByRole('link', { name: new RegExp(${lit(re)}, 'i') }).or(page.getByRole('button', { name: new RegExp(${lit(re)}, 'i') })).or(page.getByText(new RegExp(${lit(re)}, 'i'))).first()`
+}
+
+function commentLine(note: string): string {
+  return String(note).replace(/\r?\n/g, ' ')
+}
+
 export function toPlaywright(steps: AgentStep[], taskName: string): string {
+  const hasScreenshots = steps.some((s) => s.kind === 'screenshot')
   const lines: string[] = [
-    `// Vidsmith — generated browser automation`,
-    `// Task: ${taskName}`,
+    `// Vidsmith - generated browser automation`,
+    `// Task: ${commentLine(taskName)}`,
     `// Run:  npx playwright install chromium   (once)`,
     `//       npx playwright test agent.spec.ts --headed`,
     ``,
     `import { test, expect } from '@playwright/test'`,
-    ``,
-    `test('${quoted(taskName.slice(0, 60) || 'automation')}', async ({ page }) => {`,
-    `  // Full-session video recording is enabled in playwright.config (video: 'retain-on-failure')`,
   ]
+  if (hasScreenshots) lines.push(`import { mkdir } from 'node:fs/promises'`)
+  lines.push(``)
+  lines.push(`test(${lit(taskName.slice(0, 60) || 'automation')}, async ({ page }) => {`)
+  lines.push(`  // Session video is recorded via playwright.config (video: 'on')`)
+  if (hasScreenshots) lines.push(`  await mkdir('screenshots', { recursive: true })`)
+
   const gotoStep = steps.find((s) => s.kind === 'goto')
-  if (gotoStep) lines.push(`  await page.goto('${quoted(gotoStep.target)}')`)
+  if (gotoStep) lines.push(`  await page.goto(${lit(gotoStep.target)})`)
 
   let shot = 0
+  let sawClick = false
   for (const s of steps) {
     if (s.kind === 'goto') continue
-    lines.push(`  // ${s.note}`)
+    lines.push(`  // ${commentLine(s.note)}`)
     switch (s.kind) {
-      case 'fill': {
-        const sel = /search/i.test(s.target) ? `page.getByRole('searchbox').first()` : `page.getByLabel(/.*${quoted(s.target.split(' ')[0])}.*/i)`
-        lines.push(`  await ${sel}.fill('${quoted(s.value)}')`)
+      case 'fill':
+        lines.push(`  await ${fieldSelector(s.target)}.fill(${lit(s.value)})`)
         break
-      }
       case 'press':
-        lines.push(`  await page.keyboard.press('${quoted(s.value || 'Enter')}')`)
+        lines.push(`  await page.keyboard.press(${lit(s.value || 'Enter')})`)
         break
       case 'click':
-        lines.push(`  await page.getByText(/.*${quoted(s.target)}.*/i).first().click()`)
+        sawClick = true
+        lines.push(`  await ${clickSelector(s.target)}.click()`)
         break
-      case 'wait':
-        lines.push(`  await page.waitForTimeout(${parseInt(s.value || '1500', 10) || 1500})`)
+      case 'wait': {
+        const ms = Math.max(0, Math.min(60_000, parseInt(s.value || '1500', 10) || 1500))
+        lines.push(`  await page.waitForTimeout(${ms})`)
         break
-      case 'scroll':
-        lines.push(`  await page.mouse.wheel(0, ${parseInt(s.value || '800', 10) || 800})`)
+      }
+      case 'scroll': {
+        const px = parseInt(s.value || '800', 10) || 800
+        lines.push(`  await page.mouse.wheel(0, ${px})`)
         break
+      }
       case 'screenshot':
         shot += 1
         lines.push(`  await page.screenshot({ path: 'screenshots/step-${shot}.png', fullPage: true })`)
         break
       case 'record':
-        lines.push(`  // video capture handled by Playwright config (video: 'on')`)
+        lines.push(`  // Video capture is handled by Playwright config (video: 'on').`)
         break
       case 'note':
-        lines.push(`  // ${s.note}`)
+        lines.push(`  // ${commentLine(s.note)}`)
         break
     }
   }
+  if (sawClick) lines.push(`  await expect(page.locator('body')).toBeVisible()`)
   lines.push(`})`)
   lines.push(``)
   return lines.join('\n')
@@ -119,7 +162,7 @@ export const PLAYWRIGHT_CONFIG_HINT = `// playwright.config.ts (add this)
 // import { defineConfig } from '@playwright/test'
 // export default defineConfig({
 //   use: {
-//     headless: false,          // watch the agent work
+//     headless: false,          // watch the browser work
 //     video: 'on',              // record every run
 //     screenshot: 'only-on-failure',
 //   },

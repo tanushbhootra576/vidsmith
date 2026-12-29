@@ -6,27 +6,27 @@ import { execFile, spawn } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { launchBrowser } from './render.js'
-
-function captureSize(format, quality = '720p') {
-  const hd = quality === '1080p'
-  if (format === '16:9') return hd ? { width: 1920, height: 1080 } : { width: 1280, height: 720 }
-  if (format === '1:1') return hd ? { width: 1080, height: 1080 } : { width: 720, height: 720 }
-  return hd ? { width: 1080, height: 1920 } : { width: 720, height: 1280 }
-}
+import { launchBrowser, videoSize } from './render.js'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function waitForUrl(url, timeoutMs = 30000) {
+async function waitForUrl(url, { timeoutMs = 30000, child = null } = {}) {
   const deadline = Date.now() + timeoutMs
+  let lastError = ''
   while (Date.now() < deadline) {
+    if (child && child.exitCode !== null) {
+      throw new Error(`Dev server exited early (code ${child.exitCode}) before ${url} was reachable. Check the --cmd command.`)
+    }
     try {
       const res = await fetch(url)
       if (res.status < 500) return true
-    } catch { /* server still starting */ }
+      lastError = `HTTP ${res.status}`
+    } catch (e) {
+      lastError = e.message
+    }
     await sleep(500)
   }
-  throw new Error(`Timed out waiting for ${url} after ${Math.round(timeoutMs / 1000)}s`)
+  throw new Error(`Timed out waiting for ${url} after ${Math.round(timeoutMs / 1000)}s${lastError ? ` (${lastError})` : ''}`)
 }
 
 function killTree(child) {
@@ -61,7 +61,7 @@ async function trackBox(loc, size, t0, events, kind = 'click') {
   }
 }
 
-async function runStep(page, step, size, t0, events) {
+async function runStep(page, step, size, t0, events, stepIndex = 0) {
   const kind = String(step.kind || step.action || '').toLowerCase()
   const target = step.target || step.selector || ''
   const value = String(step.value ?? '')
@@ -75,7 +75,7 @@ async function runStep(page, step, size, t0, events) {
     case 'waitfor':
     case 'wait_for': {
       const loc = resolveLocator(page, target)
-      await loc.waitFor({ state: 'visible', timeout: Number(value) || 15000 }).catch(() => {})
+      await loc.waitFor({ state: 'visible', timeout: Number(value) || 15000 })
       await trackBox(loc, size, t0, events, 'focus')
       await page.waitForTimeout(400)
       break
@@ -83,7 +83,7 @@ async function runStep(page, step, size, t0, events) {
     case 'scroll': {
       if (target) {
         const loc = resolveLocator(page, target)
-        await loc.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
+        await loc.scrollIntoViewIfNeeded({ timeout: 5000 })
       } else {
         const px = Number(value) || 500
         await page.evaluate((y) => window.scrollBy({ top: y, behavior: 'smooth' }), px)
@@ -94,14 +94,14 @@ async function runStep(page, step, size, t0, events) {
     case 'click': {
       const loc = resolveLocator(page, target)
       await trackBox(loc, size, t0, events, 'click')
-      await loc.click({ timeout: 8000 }).catch(() => {})
+      await loc.click({ timeout: 8000 })
       await page.waitForTimeout(400)
       break
     }
     case 'highlight':
     case 'focus': {
       const loc = resolveLocator(page, target)
-      await loc.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
+      await loc.scrollIntoViewIfNeeded({ timeout: 5000 })
       await trackBox(loc, size, t0, events, 'focus')
       await page.waitForTimeout(Number(value) || 1000)
       break
@@ -109,21 +109,21 @@ async function runStep(page, step, size, t0, events) {
     case 'type': {
       const loc = resolveInputLocator(page, target).first()
       await trackBox(loc, size, t0, events, 'focus')
-      await loc.click({ timeout: 5000 }).catch(() => {})
-      await loc.pressSequentially(value, { delay: Number(step.delay) || 42 }).catch(() => {})
+      await loc.click({ timeout: 5000 })
+      await loc.pressSequentially(value, { delay: Number(step.delay) || 42 })
       await page.waitForTimeout(350)
       break
     }
     case 'fill': {
       const loc = resolveInputLocator(page, target).first()
       await trackBox(loc, size, t0, events, 'focus')
-      await loc.fill(value, { timeout: 8000 }).catch(() => {})
+      await loc.fill(value, { timeout: 8000 })
       await page.waitForTimeout(400)
       break
     }
     case 'upload': {
       const loc = target ? page.locator(target).first() : page.locator('input[type="file"]').first()
-      await loc.setInputFiles(value, { timeout: 8000 }).catch(() => {})
+      await loc.setInputFiles(value, { timeout: 8000 })
       await page.waitForTimeout(700)
       break
     }
@@ -132,12 +132,13 @@ async function runStep(page, step, size, t0, events) {
       await page.waitForTimeout(500)
       break
     case 'hover':
-      await resolveLocator(page, target).hover({ timeout: 5000 }).catch(() => {})
+      await resolveLocator(page, target).hover({ timeout: 5000 })
       await page.waitForTimeout(400)
       break
     default:
       await page.waitForTimeout(600)
   }
+  return stepIndex
 }
 
 async function autoShowcase(page, durationSec) {
@@ -181,17 +182,19 @@ export async function captureTerminalCommands(commands = [], { cwd, timeoutMs = 
 /**
  * Record a live web app session to `outVideo` (.webm) and return cursor/zoom `events`.
  */
-export async function captureApp({ url, cmd, steps = [], sceneDurations = [], format = '16:9', quality = '720p', durationSec = 20, outVideo, outPreview }) {
+export async function captureApp({ url, cmd, cwd, steps = [], sceneDurations = [], format = '16:9', quality = '720p', durationSec = 20, outVideo, outPreview }) {
   let server = null
   const tmpDir = await mkdtemp(join(tmpdir(), 'vidsmith-cap-'))
   const events = []
+  const warnings = []
   try {
     if (cmd) {
-      server = spawn(cmd, { shell: true, stdio: 'ignore', detached: process.platform !== 'win32' })
-      await waitForUrl(url)
+      server = spawn(cmd, { shell: true, cwd: cwd || process.cwd(), stdio: 'ignore', detached: process.platform !== 'win32' })
+      await waitForUrl(url, { child: server })
     }
 
-    const size = captureSize(format, quality)
+    const [width, height] = videoSize(format, quality)
+    const size = { width, height }
     const browser = await launchBrowser()
     let rawWebm = null
     let startOffsetSec = 0
@@ -228,7 +231,7 @@ export async function captureApp({ url, cmd, steps = [], sceneDurations = [], fo
       startOffsetSec = Math.max(0, (Date.now() - videoCreatedAt) / 1000)
 
       // Align recording t=0 with Scene 1 (after Intro card, before Outro card)
-      const hasSceneTags = steps.some((s) => typeof s.scene === 'number')
+      const hasSceneTags = steps.some((s) => s.scene !== undefined && s.scene !== null && s.scene !== '' && Number.isFinite(Number(s.scene)))
       const screenDuration = sceneDurations.length > 2
         ? sceneDurations.slice(1, -1).reduce((a, b) => a + b, 0)
         : durationSec
@@ -239,20 +242,39 @@ export async function captureApp({ url, cmd, steps = [], sceneDurations = [], fo
         await page.screenshot({ path: outPreview }).catch(() => {})
       }
 
+      const runOne = async (step, idx) => {
+        try {
+          await runStep(page, step, size, t0, events, idx)
+        } catch (e) {
+          const label = `Step ${idx + 1} (${String(step.kind || step.action || 'unknown')}${step.target || step.selector ? ` "${step.target || step.selector}"` : ''})`
+          warnings.push(`${label} failed: ${e.message}`)
+        }
+      }
+
       if (hasSceneTags && sceneDurations.length > 2) {
+        // `scene` tags are 1-based among live demo scenes (the scenes between intro and outro cards).
+        // Clamp out-of-range tags to the last visible scene so steps are never silently dropped.
+        const visibleCount = Math.max(1, sceneDurations.length - 2)
+        const slotOf = (step) => {
+          const n = Number(step.scene)
+          if (!Number.isFinite(n)) return 1
+          return Math.max(1, Math.min(visibleCount, Math.round(n)))
+        }
         let screenOffset = 0
         for (let si = 1; si < sceneDurations.length - 1; si++) {
           const targetStartMs = screenOffset * 1000
           const nowMs = Date.now() - t0
           if (targetStartMs > nowMs) await page.waitForTimeout(targetStartMs - nowMs)
-          const sceneSteps = steps.filter((s) => s.scene === si)
-          for (const step of sceneSteps) await runStep(page, step, size, t0, events)
+          const sceneSteps = steps
+            .map((s, i) => ({ step: s, idx: i }))
+            .filter(({ step }) => slotOf(step) === si)
+          for (const { step, idx } of sceneSteps) await runOne(step, idx)
           screenOffset += sceneDurations[si]
         }
-        const remMs = (screenDuration + 2.0) * 1000 - (Date.now() - t0)
+        const remMs = screenDuration * 1000 - (Date.now() - t0)
         if (remMs > 0) await page.waitForTimeout(remMs)
       } else if (steps && steps.length) {
-        for (const step of steps) await runStep(page, step, size, t0, events)
+        for (let i = 0; i < steps.length; i++) await runOne(steps[i], i)
         const elapsed = (Date.now() - t0) / 1000
         if (elapsed < screenDuration) await page.waitForTimeout((screenDuration - elapsed) * 1000)
       } else {
@@ -270,7 +292,7 @@ export async function captureApp({ url, cmd, steps = [], sceneDurations = [], fo
     if (!rawWebm) throw new Error('Playwright did not produce a screen recording.')
     await mkdir(join(outVideo, '..'), { recursive: true })
     await copyFile(rawWebm, outVideo)
-    return { videoPath: outVideo, size, events, startOffsetSec }
+    return { videoPath: outVideo, size, events, startOffsetSec, warnings }
   } finally {
     if (server) killTree(server)
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {})

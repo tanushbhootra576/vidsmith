@@ -272,7 +272,7 @@ export function fixScript(scenes, brief) {
   out = out.map((s, i) => {
     const words = s.text.split(/\s+/)
     if (words.length > 26) {
-      const cut = words.slice(0, 24).join(' ').replace(/[.\s]+$/, '') + '.'
+      const cut = words.slice(0, 24).join(' ').replace(/[.,;:\s]+$/, '') + '.'
       changes.push(`Scene ${i + 1} shortened from ${words.length} to ${cut.split(/\s+/).length} words.`)
       return { ...s, text: cut }
     }
@@ -313,7 +313,12 @@ export function chunkText(text, size = 3) {
 
 function srtTime(sec) {
   const p = (n, l = 2) => String(n).padStart(l, '0')
-  return `${p(Math.floor(sec / 3600))}:${p(Math.floor(sec / 60) % 60)}:${p(Math.floor(sec) % 60)},${p(Math.round((sec % 1) * 1000), 3)}`
+  const totalMs = Math.max(0, Math.round(Number(sec) * 1000))
+  const h = Math.floor(totalMs / 3600000)
+  const m = Math.floor(totalMs / 60000) % 60
+  const s = Math.floor(totalMs / 1000) % 60
+  const ms = totalMs % 1000
+  return `${p(h)}:${p(m)}:${p(s)},${p(ms, 3)}`
 }
 
 export function resolveQuality(q) {
@@ -366,9 +371,9 @@ export function slugify(s) {
 
 export function normalizeFormat(f) {
   const v = String(f || '').toLowerCase().trim()
-  if (['9:16', 'portrait', 'vertical', 'shorts', 'reels', 'tiktok'].includes(v)) return '9:16'
-  if (['16:9', 'landscape', 'youtube', 'horizontal', 'wide'].includes(v)) return '16:9'
-  if (['1:1', 'square', 'feed'].includes(v)) return '1:1'
+  if (['9:16', 'portrait', 'vertical', 'shorts', 'reels', 'tiktok'].includes(v) || /(^|\s)(9:16|portrait|vertical|shorts?|reels?|tiktok)(\s|$)/.test(v)) return '9:16'
+  if (['16:9', 'landscape', 'youtube', 'horizontal', 'wide'].includes(v) || /(^|\s)(16:9|landscape|horizontal|wide|youtube)(\s|$)/.test(v)) return '16:9'
+  if (['1:1', 'square', 'feed'].includes(v) || /(^|\s)(1:1|square|feed)(\s|$)/.test(v)) return '1:1'
   return '9:16'
 }
 

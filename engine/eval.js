@@ -4,8 +4,9 @@ import { execFile } from 'node:child_process'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { getFfmpegBin, runFfmpeg } from './edit.js'
+import { getFfmpegBin, runFfmpeg, LOUDNORM_FILTER } from './edit.js'
 import { estimateSeconds } from './brain.js'
+import { videoSize } from './render.js'
 
 const AI_BUZZWORDS = [
   'unlock', 'seamless', 'seamlessly', 'game-changer', 'game changer',
@@ -34,10 +35,8 @@ export function auditContinuity(scenes = [], rate = 1) {
   return issues
 }
 
-function expectedDimensions(format) {
-  if (format === '16:9') return [1280, 720]
-  if (format === '1:1') return [1080, 1080]
-  return [1080, 1920]
+function expectedDimensions(format, quality) {
+  return videoSize(format || '16:9', quality || '720p')
 }
 
 function probeRaw(bin, filePath) {
@@ -62,6 +61,27 @@ function detectVolume(bin, filePath) {
   })
 }
 
+function measureLoudness(bin, filePath) {
+  return new Promise((resolve) => {
+    execFile(bin, ['-i', filePath, '-af', `${LOUDNORM_FILTER}:print_format=json`, '-f', 'null', '-'], { timeout: 30000 }, (_err, stdout, stderr) => {
+      const text = `${stdout || ''}\n${stderr || ''}`
+      const jsonM = text.match(/\{[\s\S]*"input_i"[\s\S]*?\}/)
+      if (!jsonM) return resolve(null)
+      try {
+        const data = JSON.parse(jsonM[0])
+        resolve({
+          inputI: Number(data.input_i),
+          inputTp: Number(data.input_tp),
+          outputI: Number(data.output_i),
+          targetOffset: Number(data.target_offset),
+        })
+      } catch {
+        resolve(null)
+      }
+    })
+  })
+}
+
 export async function evaluateOutput(outDir) {
   const checks = []
   const add = (name, status, detail) => checks.push({ name, status, detail })
@@ -80,24 +100,27 @@ export async function evaluateOutput(outDir) {
   }
 
   const mp4Path = join(outDir, 'video.mp4')
+  const webmPath = join(outDir, 'video.webm')
+  const videoPath = existsSync(mp4Path) ? mp4Path : (existsSync(webmPath) ? webmPath : '')
+  const videoName = videoPath ? videoPath.split(/[\\/]/).pop() : 'video.mp4'
   const bin = await getFfmpegBin()
   let durationSec = 0
   const frames = []
 
-  if (!existsSync(mp4Path)) {
-    add('mp4-exists', 'FAIL', 'video.mp4 is missing')
+  if (!videoPath) {
+    add('mp4-exists', 'FAIL', 'video.mp4 and video.webm are missing')
   } else {
-    const st = await stat(mp4Path)
+    const st = await stat(videoPath)
     if (st.size < 10240) {
-      add('mp4-size', 'FAIL', `video.mp4 too small (${st.size} bytes)`)
+      add('mp4-size', 'FAIL', `${videoName} too small (${st.size} bytes)`)
     } else {
-      add('mp4-size', 'PASS', `${(st.size / 1024).toFixed(1)} KB`)
+      add('mp4-size', 'PASS', `${videoName}: ${(st.size / 1024).toFixed(1)} KB`)
     }
 
     if (!bin) {
       add('ffmpeg-probe', 'WARN', 'ffmpeg binary not found; cannot probe streams')
     } else {
-      const info = await probeRaw(bin, mp4Path)
+      const info = await probeRaw(bin, videoPath)
       const durM = info.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/)
       durationSec = durM ? Number(durM[1]) * 3600 + Number(durM[2]) * 60 + Number(durM[3]) : 0
       if (durationSec > 1) {
@@ -110,26 +133,36 @@ export async function evaluateOutput(outDir) {
       if (vM) {
         const codec = vM[1].trim()
         const w = Number(vM[2]), h = Number(vM[3])
-        const [ew, eh] = expectedDimensions(project?.spec?.format)
+        const [ew, eh] = expectedDimensions(project?.spec?.format, project?.spec?.quality)
         const dimOk = w === ew && h === eh
         add('mp4-video-stream', dimOk ? 'PASS' : 'FAIL', `${codec}, ${w}x${h} (expected ${ew}x${eh})`)
       } else {
-        add('mp4-video-stream', 'FAIL', 'No video stream detected in video.mp4')
+        add('mp4-video-stream', 'FAIL', `No video stream detected in ${videoName}`)
       }
 
       const hasAudioStream = /Audio:\s*[^\r\n]+/.test(info)
       const requestedVo = project?.spec?.voiceover ? project.spec.voiceover !== 'off' : (project?.voiceover && !String(project.voiceover).startsWith('silent'))
+      const requestedMusic = project?.spec?.music && project.spec.music !== 'off'
       if (project?.voiceoverError) {
         add('mp4-audio-stream', 'FAIL', `Voiceover failed: ${project.voiceoverError.slice(0, 140)}`)
-      } else if (requestedVo) {
+      } else if (requestedVo || requestedMusic) {
         if (!hasAudioStream) {
-          add('mp4-audio-stream', 'FAIL', 'Voiceover was requested but video.mp4 has no audio stream')
+          add('mp4-audio-stream', 'FAIL', `${requestedVo ? 'Voiceover' : 'Music'} was requested but ${videoName} has no audio stream`)
         } else {
-          const vol = await detectVolume(bin, mp4Path)
+          const vol = await detectVolume(bin, videoPath)
           if (vol.maxDb !== null && vol.maxDb > -50) {
-            add('mp4-audio-loudness', 'PASS', `mean ${vol.meanDb} dB, max ${vol.maxDb} dB`)
+            add('mp4-audio-stream', 'PASS', `Audio present (mean ${vol.meanDb} dB, max ${vol.maxDb} dB)`)
+            const loud = await measureLoudness(bin, videoPath)
+            if (loud && Number.isFinite(loud.inputI)) {
+              const lufsOk = loud.inputI >= -19 && loud.inputI <= -9
+              const truePeakOk = !Number.isFinite(loud.inputTp) || loud.inputTp <= 0.5
+              add('mp4-audio-loudness', lufsOk && truePeakOk ? 'PASS' : 'WARN',
+                `Integrated ${loud.inputI.toFixed(1)} LUFS, true peak ${Number.isFinite(loud.inputTp) ? loud.inputTp.toFixed(1) : 'n/a'} dBTP (target -14 LUFS / -1 dBTP)`)
+            } else {
+              add('mp4-audio-loudness', 'WARN', 'Loudness measurement unavailable')
+            }
           } else {
-            add('mp4-audio-loudness', 'FAIL', `Audio stream is silent or too quiet (max ${vol.maxDb} dB)`)
+            add('mp4-audio-stream', 'FAIL', `Audio stream is silent or too quiet (max ${vol.maxDb} dB)`)
           }
         }
       } else {
@@ -146,17 +179,18 @@ export async function evaluateOutput(outDir) {
           { name: 'frame-end.png', ts: Math.max(0.2, durationSec * 0.85) },
         ]
         const sizes = []
+        let validCount = 0
         for (const p of points) {
           const outPng = join(evalDir, p.name)
-          await runFfmpeg(['-y', '-ss', p.ts.toFixed(2), '-i', mp4Path, '-vframes', '1', outPng], 30000).catch(() => {})
+          await runFfmpeg(['-y', '-ss', p.ts.toFixed(2), '-i', videoPath, '-vframes', '1', outPng], 30000).catch(() => {})
           if (existsSync(outPng)) {
             frames.push(outPng)
             const fst = await stat(outPng).catch(() => ({ size: 0 }))
             sizes.push(fst.size)
+            if (fst.size > 1500) validCount++
           }
         }
-        const allValid = frames.length === 3 && sizes.every((sz) => sz > 1500)
-        add('eval-frames', allValid ? 'PASS' : 'FAIL', `Extracted ${frames.length}/3 inspection frames in eval/ (${sizes.map((s) => Math.round(s / 1024) + 'KB').join(', ')})`)
+        add('eval-frames', frames.length === 3 && validCount === 3 ? 'PASS' : 'FAIL', `Extracted ${frames.length}/3 inspection frames in eval/ (${sizes.map((s) => Math.round(s / 1024) + 'KB').join(', ')})`)
       }
     }
   }

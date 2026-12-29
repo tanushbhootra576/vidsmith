@@ -10,8 +10,6 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
-sastra-output
-sastra-video
 vidsmith-output
 vidsmith-video
 *.local

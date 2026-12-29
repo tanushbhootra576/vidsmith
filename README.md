@@ -237,12 +237,24 @@ Then just ask your agent:
 
 ---
 
+## Web Studio
+
+Run the local site to use the landing page and browser studio (script writing, voice preview, captions, canvas export, and CLI-ready spec download):
+
+```bash
+npm install
+npm run dev              # http://localhost:5173
+```
+
+Open `http://localhost:5173/?studio=1` to jump straight into the studio. The browser studio is local-only and never uploads your script; AI provider keys stay in `localStorage` and are sent directly from your browser to the provider you choose. Fonts are self-hosted in `public/fonts/` (see credits there).
+
 ## Development
 
 ```bash
 npm test                 # 22 unit tests (node:test)
-npx oxlint engine/       # lint engine
-npm run build            # build optional web studio
+npx tsc -b               # typecheck web studio
+npm run lint             # lint engine + web
+npm run build            # production build of the web studio
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the module layout and pipeline data flow.

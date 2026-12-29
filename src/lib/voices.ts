@@ -2,6 +2,7 @@ export interface VoicePersona {
   id: string
   name: string
   gender: 'Male' | 'Female'
+  accent: 'in' | 'us' | 'uk'
   label: string
   desc: string
   pitch: number
@@ -10,12 +11,12 @@ export interface VoicePersona {
 }
 
 export const VOICE_PERSONAS: VoicePersona[] = [
-  { id: 'aarav', name: 'Aarav', gender: 'Male', label: 'Deep Storyteller', desc: 'Low, confident, documentary-style delivery.', pitch: 0.82, rate: 0.96, bestFor: 'Stories, facts, finance' },
-  { id: 'kabir', name: 'Kabir', gender: 'Male', label: 'Energetic Hype', desc: 'Fast, loud, high-energy creator voice.', pitch: 1.08, rate: 1.12, bestFor: 'Motivation, comedy, challenges' },
-  { id: 'ryan', name: 'Ryan', gender: 'Male', label: 'Calm Explainer', desc: 'Even, friendly teacher tone.', pitch: 0.95, rate: 1.0, bestFor: 'Tutorials, explainers' },
-  { id: 'priya', name: 'Priya', gender: 'Female', label: 'Warm Narrator', desc: 'Warm and clear, easy to listen to for minutes.', pitch: 1.0, rate: 0.98, bestFor: 'Lifestyle, health, stories' },
-  { id: 'zara', name: 'Zara', gender: 'Female', label: 'Bold Creator', desc: 'Direct, punchy, made for hooks.', pitch: 1.12, rate: 1.1, bestFor: 'Hooks, opinions, fashion' },
-  { id: 'meera', name: 'Meera', gender: 'Female', label: 'Soft & Slow', desc: 'Gentle, slow, great for evening content.', pitch: 0.9, rate: 0.88, bestFor: 'ASMR-style, meditation, poetry' },
+  { id: 'aarav', name: 'Aarav', gender: 'Male', accent: 'in', label: 'Deep Storyteller', desc: 'Low, confident, documentary-style delivery.', pitch: 0.82, rate: 0.96, bestFor: 'Stories, facts, finance' },
+  { id: 'kabir', name: 'Kabir', gender: 'Male', accent: 'us', label: 'Energetic Hype', desc: 'Fast, loud, high-energy creator voice.', pitch: 1.08, rate: 1.12, bestFor: 'Motivation, comedy, challenges' },
+  { id: 'ryan', name: 'Ryan', gender: 'Male', accent: 'us', label: 'Calm Explainer', desc: 'Even, friendly teacher tone.', pitch: 0.95, rate: 1.0, bestFor: 'Tutorials, explainers' },
+  { id: 'priya', name: 'Priya', gender: 'Female', accent: 'in', label: 'Warm Narrator', desc: 'Warm and clear, easy to listen to for minutes.', pitch: 1.0, rate: 0.98, bestFor: 'Lifestyle, health, stories' },
+  { id: 'zara', name: 'Zara', gender: 'Female', accent: 'us', label: 'Bold Creator', desc: 'Direct, punchy, made for hooks.', pitch: 1.12, rate: 1.1, bestFor: 'Hooks, opinions, fashion' },
+  { id: 'meera', name: 'Meera', gender: 'Female', accent: 'in', label: 'Soft & Slow', desc: 'Gentle, slow, great for evening content.', pitch: 0.9, rate: 0.88, bestFor: 'ASMR-style, meditation, poetry' },
 ]
 
 const FEMALE_HINTS = ['female', 'zira', 'samantha', 'victoria', 'karen', 'moira', 'heera', 'priya', 'google us english', 'aria', 'jenny', 'neerja', 'swara']

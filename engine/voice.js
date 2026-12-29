@@ -49,44 +49,77 @@ function run(cmd, args, timeoutMs = 300000) {
   })
 }
 
-async function sapiClips(scenes, voice, offsets, dir) {
-  if (process.platform !== 'win32') return null
-  const sapiRate = Math.max(-10, Math.min(10, Math.round((voice.rate - 1) * 8)))
-  const voiceName = voice.gender === 'Female' ? 'Zira' : 'David'
-  const manifest = {
-    gender: voice.gender,
-    voiceName,
-    sapiRate,
-    scenes: scenes.map((s, i) => ({ file: `scene-${i + 1}.wav`, text: s.text })),
-  }
-  const manifestPath = join(dir, 'manifest.json')
-  await writeFile(manifestPath, JSON.stringify(manifest))
-  const ps1 = fileURLToPath(new URL('./voice.ps1', import.meta.url))
-  const out = await run('powershell.exe', ['-ExecutionPolicy', 'Bypass', '-File', ps1, '-Manifest', manifestPath, '-OutDir', dir])
-  const clips = []
-  for (let i = 0; i < scenes.length; i++) {
-    const file = `scene-${i + 1}.wav`
-    const buf = await readFile(join(dir, file))
-    clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/wav', file })
-  }
-  return { clips, note: `Windows voice "${voiceName}" (${voice.gender}, ${voice.label})` , log: String(out).trim() }
+const SAPI_VOICE_HINTS = {
+  in: { Female: ['Heera', 'Neerja'], Male: ['Ravi', 'Prabhat'] },
+  gb: { Female: ['Hazel', 'Sonia'], Male: ['George', 'Ryan'] },
+  us: { Female: ['Zira', 'Aria', 'Jenny'], Male: ['David', 'Guy'] },
 }
 
-async function elevenLabsClips(scenes, voice, offsets, dir, apiKey) {
+async function sapiClips(scenes, voice, offsets, dir, cacheDir = '') {
+  if (process.platform !== 'win32') return null
+  const sapiRate = Math.max(-10, Math.min(10, Math.round((voice.rate - 1) * 8)))
+  const accent = (voice.accent || 'us').toLowerCase()
+  const gender = voice.gender === 'Female' ? 'Female' : 'Male'
+  const voiceName = SAPI_VOICE_HINTS[accent]?.[gender]?.[0] || (gender === 'Female' ? 'Zira' : 'David')
+  const clips = new Array(scenes.length)
+  const pending = []
+  for (let i = 0; i < scenes.length; i++) {
+    const file = `scene-${i + 1}.wav`
+    const spoken = normalizeSpokenText(scenes[i].text)
+    const cacheKey = cacheDir ? hashSceneKey({ engine: 'sapi', spoken, gender, accent, voiceName, sapiRate }) : ''
+    const hit = cacheKey ? await getCachedVoice(cacheDir, cacheKey) : null
+    if (hit) {
+      await writeFile(join(dir, file), hit.buf)
+      clips[i] = { offset: offsets[i], b64: hit.buf.toString('base64'), mime: hit.mime, file, cached: true }
+    } else {
+      pending.push({ i, file, text: spoken, cacheKey })
+    }
+  }
+  if (pending.length) {
+    const manifest = {
+      gender,
+      accent,
+      voiceName,
+      sapiRate,
+      scenes: pending.map((p) => ({ file: p.file, text: p.text })),
+    }
+    const manifestPath = join(dir, 'manifest.json')
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    const ps1 = fileURLToPath(new URL('./voice.ps1', import.meta.url))
+    await run('powershell.exe', ['-ExecutionPolicy', 'Bypass', '-File', ps1, '-Manifest', manifestPath, '-OutDir', dir])
+    for (const p of pending) {
+      const buf = await readFile(join(dir, p.file))
+      if (p.cacheKey) await saveCachedVoice(cacheDir, p.cacheKey, { buf, mime: 'audio/wav', ext: 'wav', cues: [] })
+      clips[p.i] = { offset: offsets[p.i], b64: buf.toString('base64'), mime: 'audio/wav', file: p.file }
+    }
+  }
+  return { clips, note: `Windows voice "${voiceName}" (${gender}, ${voice.label})`, log: '' }
+}
+
+async function elevenLabsClips(scenes, voice, offsets, dir, apiKey, cacheDir = '') {
   const key = apiKey || process.env.ELEVENLABS_API_KEY
   if (!key) throw new Error('ElevenLabs mode requested but no API key (set ELEVENLABS_API_KEY or spec.elevenLabsKey).')
   const voiceId = ELEVENLABS_VOICES[voice.id] || ELEVENLABS_VOICES[voice.gender === 'Female' ? 'priya' : 'aarav']
   const clips = []
   for (let i = 0; i < scenes.length; i++) {
+    const spoken = normalizeSpokenText(scenes[i].text)
+    const cacheKey = cacheDir ? hashSceneKey({ engine: 'elevenlabs', spoken, voiceId, model: 'eleven_multilingual_v2' }) : ''
+    const file = `scene-${i + 1}.mp3`
+    const hit = cacheKey ? await getCachedVoice(cacheDir, cacheKey) : null
+    if (hit) {
+      await writeFile(join(dir, file), hit.buf)
+      clips.push({ offset: offsets[i], b64: hit.buf.toString('base64'), mime: hit.mime, file, cached: true })
+      continue
+    }
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
       method: 'POST',
       headers: { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-      body: JSON.stringify({ text: scenes[i].text, model_id: 'eleven_multilingual_v2', voice_settings: { stability: 0.45, similarity_boost: 0.75 } }),
+      body: JSON.stringify({ text: spoken, model_id: 'eleven_multilingual_v2', voice_settings: { stability: 0.45, similarity_boost: 0.75 } }),
     })
     if (!res.ok) throw new Error(`ElevenLabs error ${res.status}: ${(await res.text()).slice(0, 200)}`)
     const buf = Buffer.from(await res.arrayBuffer())
-    const file = `scene-${i + 1}.mp3`
     await writeFile(join(dir, file), buf)
+    if (cacheKey) await saveCachedVoice(cacheDir, cacheKey, { buf, mime: 'audio/mpeg', ext: 'mp3', cues: [] })
     clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/mpeg', file })
   }
   return { clips, note: `ElevenLabs voice for ${voice.name} (${voice.label})`, log: '' }
@@ -137,27 +170,48 @@ export function parseVttCues(vttText) {
   return cues
 }
 
+function edgeFallbackVoices(primaryName, gender) {
+  const accent = (primaryName.match(/^en-(IN|US|GB)-/) || [null, 'US'])[1]
+  const male = gender === 'Male'
+  const table = {
+    IN: male ? ['en-IN-PrabhatNeural', 'en-US-AndrewMultilingualNeural'] : ['en-IN-NeerjaExpressiveNeural', 'en-IN-NeerjaNeural', 'en-US-AvaMultilingualNeural'],
+    US: male ? ['en-US-AndrewMultilingualNeural', 'en-US-BrianMultilingualNeural'] : ['en-US-AvaMultilingualNeural', 'en-US-EmmaMultilingualNeural'],
+    GB: male ? ['en-GB-OliverNeural', 'en-US-AndrewMultilingualNeural'] : ['en-GB-HollieNeural', 'en-GB-SoniaNeural', 'en-US-AvaMultilingualNeural'],
+  }
+  return [...new Set([primaryName, ...(table[accent] || table.US)])]
+}
+
 async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') {
   const cfg = voice.edgeVoice
     ? { name: voice.edgeVoice, rate: voice.edgeRate || '+0%', pitch: voice.edgePitch || '+0Hz' }
     : (EDGE_VOICES[voice.id] || (voice.gender === 'Female' ? EDGE_VOICES.priya : EDGE_VOICES.aarav))
   const clips = []
+  let usedVoice = cfg.name
   for (let i = 0; i < scenes.length; i++) {
     const file = `scene-${i + 1}.mp3`
     const vttFile = `scene-${i + 1}.vtt`
     const outPath = join(dir, file)
     const vttPath = join(dir, vttFile)
     const spoken = normalizeSpokenText(scenes[i].text)
-    const cacheKey = cacheDir ? hashSceneKey({ spoken, voice: cfg.name, rate: cfg.rate, pitch: cfg.pitch }) : ''
-    const hit = cacheKey ? await getCachedVoice(cacheDir, cacheKey) : null
+    const voiceCandidates = edgeFallbackVoices(cfg.name, voice.gender)
+
+    let hit = null
+    let hitVoice = ''
+    for (const vName of voiceCandidates) {
+      const key = cacheDir ? hashSceneKey({ engine: 'edge', spoken, voice: vName, rate: cfg.rate, pitch: cfg.pitch }) : ''
+      const cached = key ? await getCachedVoice(cacheDir, key) : null
+      if (cached) { hit = cached; hitVoice = vName; break }
+    }
     if (hit) {
       await writeFile(outPath, hit.buf)
+      await rm(vttPath, { force: true }).catch(() => {})
+      usedVoice = hitVoice
       clips.push({ offset: offsets[i], b64: hit.buf.toString('base64'), mime: hit.mime, file, cues: hit.cues, cached: true })
       continue
     }
 
     let lastErr
-    const voiceCandidates = [cfg.name, ...(voice.gender === 'Male' ? ['en-US-AndrewMultilingualNeural'] : ['en-IN-NeerjaExpressiveNeural', 'en-US-AvaMultilingualNeural'])]
+    let chosenVoice = ''
     for (const vName of voiceCandidates) {
       const vArgs = [...runner.baseArgs, '--voice', vName]
       if (cfg.rate && cfg.rate !== '+0%') vArgs.push(`--rate=${cfg.rate}`)
@@ -167,6 +221,7 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') 
         try {
           await run(runner.cmd, vArgs, 20000)
           lastErr = null
+          chosenVoice = vName
           break
         } catch (e) {
           lastErr = e
@@ -176,15 +231,17 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') 
       if (!lastErr) break
     }
     if (lastErr) throw lastErr
+    usedVoice = chosenVoice
     await new Promise((r) => setTimeout(r, 900))
 
     const buf = await readFile(outPath)
     const vttRaw = await readFile(vttPath, 'utf8').catch(() => '')
     const cues = parseVttCues(vttRaw)
-    if (cacheKey) await saveCachedVoice(cacheDir, cacheKey, { buf, mime: 'audio/mpeg', ext: 'mp3', cues })
+    const usedKey = cacheDir ? hashSceneKey({ engine: 'edge', spoken, voice: chosenVoice, rate: cfg.rate, pitch: cfg.pitch }) : ''
+    if (usedKey) await saveCachedVoice(cacheDir, usedKey, { buf, mime: 'audio/mpeg', ext: 'mp3', cues })
     clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/mpeg', file, cues })
   }
-  return { clips, note: `edge-tts neural voice "${cfg.name}" (${voice.gender}, ${voice.accentLabel || voice.label})`, log: '' }
+  return { clips, note: `edge-tts neural voice "${usedVoice}" (${voice.gender}, ${voice.accentLabel || voice.label})`, log: '' }
 }
 
 export function wavDuration(buf) {
@@ -266,18 +323,28 @@ function runWithStdin(cmd, args, text, timeoutMs = 60000) {
   })
 }
 
-async function offlineNeuralClips(scenes, voice, offsets, dir, runner) {
+async function offlineNeuralClips(scenes, voice, offsets, dir, runner, cacheDir = '') {
   const clips = []
   for (let i = 0; i < scenes.length; i++) {
     const file = `scene-${i + 1}.wav`
     const outPath = join(dir, file)
     const spoken = normalizeSpokenText(scenes[i].text)
+    const cacheKey = cacheDir
+      ? hashSceneKey({ engine: runner.kind, spoken, voice: voice.id, gender: voice.gender, model: runner.modelPath || '' })
+      : ''
+    const hit = cacheKey ? await getCachedVoice(cacheDir, cacheKey) : null
+    if (hit) {
+      await writeFile(outPath, hit.buf)
+      clips.push({ offset: offsets[i], b64: hit.buf.toString('base64'), mime: hit.mime, file, cached: true })
+      continue
+    }
     if (runner.kind === 'piper') {
       await runWithStdin(runner.cmd, [...runner.baseArgs, '--model', runner.modelPath, '--output_file', outPath], spoken)
     } else {
       await runWithStdin(runner.cmd, [...runner.baseArgs, '--output', outPath], spoken)
     }
     const buf = await readFile(outPath)
+    if (cacheKey) await saveCachedVoice(cacheDir, cacheKey, { buf, mime: 'audio/wav', ext: 'wav', cues: [] })
     clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/wav', file })
   }
   return { clips, note: `Offline neural ${runner.kind} (${voice.name})`, log: '' }
@@ -295,14 +362,14 @@ export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiK
   const dir = outDir || await mkdtemp(join(tmpdir(), 'vidsmith-voice-'))
   const resolvedCache = cache === false ? '' : (cacheDir || join(homedir(), '.vidsmith', 'cache', 'voice'))
   await mkdir(dir, { recursive: true })
-  // Remove stale audio clips from any prior run in the same folder
+  // Remove stale audio/caption files from any prior run in the same folder
   for (const f of await readdir(dir).catch(() => [])) {
-    if (/^scene-\d+\.(wav|mp3)$/i.test(f)) await rm(join(dir, f), { force: true }).catch(() => {})
+    if (/^scene-\d+\.(wav|mp3|vtt)$/i.test(f)) await rm(join(dir, f), { force: true }).catch(() => {})
   }
 
   let res = null
   if (mode === 'elevenlabs') {
-    res = await elevenLabsClips(scenes, voice, offsets, dir, apiKey)
+    res = await elevenLabsClips(scenes, voice, offsets, dir, apiKey, resolvedCache)
   } else if (mode === 'edge' || mode === 'auto') {
     const runner = await detectEdgeTts()
     if (runner) {
@@ -319,12 +386,12 @@ export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiK
   if (!res && (mode === 'auto' || mode === 'piper' || mode === 'kokoro')) {
     const offlineNeural = await detectOfflineNeural()
     if (offlineNeural) {
-      res = await offlineNeuralClips(scenes, voice, offsets, dir, offlineNeural).catch(() => null)
+      res = await offlineNeuralClips(scenes, voice, offsets, dir, offlineNeural, resolvedCache).catch(() => null)
     } else if (mode === 'piper' || mode === 'kokoro') {
       throw new Error(`${mode} requested but no local neural TTS binary/model found.`)
     }
   }
-  if (!res && mode !== 'elevenlabs') res = await sapiClips(scenes, voice, offsets, dir)
+  if (!res && mode !== 'elevenlabs') res = await sapiClips(scenes, voice, offsets, dir, resolvedCache)
   if (!res) return null
 
   // Measure actual audio clip durations so captions, screen capture & audio stay 1:1 synced

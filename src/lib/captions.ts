@@ -32,10 +32,12 @@ export function allCaptions(scenes: Scene[], rate = 1): CaptionChunk[] {
 }
 
 function srtTime(sec: number): string {
-  const ms = Math.round((sec % 1) * 1000)
-  const s = Math.floor(sec) % 60
-  const m = Math.floor(sec / 60) % 60
-  const h = Math.floor(sec / 3600)
+  const totalMs = Math.max(0, Math.round(sec * 1000))
+  const ms = totalMs % 1000
+  const totalSec = Math.floor(totalMs / 1000)
+  const s = totalSec % 60
+  const m = Math.floor(totalSec / 60) % 60
+  const h = Math.floor(totalSec / 3600)
   const p = (n: number, l = 2) => String(n).padStart(l, '0')
   return `${p(h)}:${p(m)}:${p(s)},${p(ms, 3)}`
 }

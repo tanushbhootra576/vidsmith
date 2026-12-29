@@ -14,11 +14,22 @@ $sy = New-Object System.Speech.Synthesis.SpeechSynthesizer
 
 $voices = $sy.GetInstalledVoices()
 $sel = $null
+$accentMap = @{ 'in' = 'en-IN'; 'gb' = 'en-GB'; 'us' = 'en-US' }
+$culture = if ($data.accent -and $accentMap.ContainsKey([string]$data.accent)) { $accentMap[[string]$data.accent] } else { '' }
 if ($data.voiceName) {
   $sel = $voices | Where-Object { $_.VoiceInfo.Name -like "*$($data.voiceName)*" } | Select-Object -First 1
 }
+if (-not $sel -and $culture) {
+  $sel = $voices | Where-Object { $_.VoiceInfo.Culture.Name -like "$culture*" -and $_.VoiceInfo.Gender -eq $data.gender } | Select-Object -First 1
+}
+if (-not $sel -and $culture) {
+  $sel = $voices | Where-Object { $_.VoiceInfo.Culture.Name -like "$culture*" } | Select-Object -First 1
+}
 if (-not $sel) {
   $sel = $voices | Where-Object { $_.VoiceInfo.Gender -eq $data.gender } | Select-Object -First 1
+}
+if (-not $sel) {
+  $sel = $voices | Select-Object -First 1
 }
 if ($sel) { $sy.SelectVoice($sel.VoiceInfo.Name) }
 $sy.Rate = [int]$data.sapiRate

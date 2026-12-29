@@ -22,6 +22,7 @@ interface StudioState {
   pitch: number
   captionStyle: CaptionStyleId
   captionScale: number
+  emojis: boolean
   social: { caption: string; hashtags: string[] } | null
   changeLog: string[]
   settings: ProviderSettings
@@ -82,6 +83,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   pitch: saved.pitch ?? 0,
   captionStyle: saved.captionStyle ?? 'bold',
   captionScale: saved.captionScale ?? 1,
+  emojis: saved.emojis ?? true,
   social: saved.social ?? null,
   changeLog: saved.changeLog ?? [],
   settings: load<ProviderSettings>('vidsmith-settings', defaultSettings),
@@ -94,7 +96,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         idea: s.idea, audience: s.audience, tone: s.tone, platform: s.platform, goal: s.goal,
         format: s.format, lengthSec: s.lengthSec, plan: s.plan, hooks: s.hooks, scenes: s.scenes,
         selectedHook: s.selectedHook, voiceId: s.voiceId, rate: s.rate, pitch: s.pitch,
-        captionStyle: s.captionStyle, captionScale: s.captionScale, social: s.social, changeLog: s.changeLog,
+        captionStyle: s.captionStyle, captionScale: s.captionScale, emojis: s.emojis, social: s.social, changeLog: s.changeLog,
       }))
     } catch { /* storage unavailable */ }
   },
@@ -108,7 +110,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     const scene: Scene = {
       id: Math.random().toString(36).slice(2, 10),
       role: 'Point',
-      text: 'New point — write one clear spoken line here.',
+      text: 'New point. Write one clear spoken line here.',
       visual: 'b-roll related to this point',
       themeId: 'charcoal',
     }

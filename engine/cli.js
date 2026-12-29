@@ -7,7 +7,7 @@
 import { createInterface } from 'node:readline/promises'
 import { execFile } from 'node:child_process'
 import { stdin as input, stdout as output } from 'node:process'
-import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,13 +18,13 @@ import {
 import { captureApp, captureTerminalCommands } from './capture.js'
 import { editVideo, hasFfmpeg } from './edit.js'
 import { evaluateOutput } from './eval.js'
-import { renderVideo, renderVideoDeterministic } from './render.js'
+import { renderVideo, renderVideoDeterministic, videoSize } from './render.js'
 import { startReviewServer } from './review.js'
 import { generateClips } from './voice.js'
 
 let rl = null
 const getRl = () => (rl ||= createInterface({ input, output }))
-const closeRl = () => { if (rl) { closeRl(); rl = null } }
+const closeRl = () => { if (rl) { rl.close(); rl = null } }
 const ask = async (q, def) => {
   const a = (await getRl().question(def ? `${q} [${def}]: ` : `${q}: `)).trim()
   return a || def || ''
@@ -39,7 +39,38 @@ const pick = async (q, options, defIndex = 0) => {
   return hit || options[defIndex]
 }
 
-const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4', 'all-formats', 'snap-beat', 'deterministic'])
+const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4', 'mp4', 'all-formats', 'snap-beat', 'deterministic', 'install'])
+
+export function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+const flagTrue = (flags, key) => flags[key] === 'true' || flags[key] === true
+const flagFalse = (flags, key) => flags[key] === 'false' || flags[key] === false
+const isBoolTrue = (v, fallback = false) => (v === undefined ? fallback : v === true || v === 'true')
+
+function applyRenderFlags(spec, flags) {
+  if (flags.quality !== undefined) spec.quality = flags.quality
+  if (flags.fps !== undefined) spec.fps = Number(flags.fps) || spec.fps
+  if (flags.bpm !== undefined) spec.bpm = Number(flags.bpm) || spec.bpm
+  const snap = flags['snap-beat'] !== undefined ? flagTrue(flags, 'snap-beat') : (flags.snapToBeat !== undefined ? isBoolTrue(flags.snapToBeat) : undefined)
+  if (snap !== undefined) spec.snapToBeat = snap
+  if (flags.logo !== undefined) spec.logo = flags.logo
+  if (flags.musicTrack !== undefined) spec.musicTrack = flags.musicTrack
+  if (flags.music !== undefined) spec.music = flags.music
+  if (flags.voiceover !== undefined) spec.voiceover = flags.voiceover
+  if (flags['elevenlabs-key'] !== undefined || flags.elevenLabsKey !== undefined) spec.elevenLabsKey = flags['elevenlabs-key'] || flags.elevenLabsKey
+  if (flags.deterministic !== undefined) spec.deterministic = flagTrue(flags, 'deterministic')
+  if (flags['no-mp4'] !== undefined ? flagTrue(flags, 'no-mp4') : flagFalse(flags, 'mp4')) spec.mp4 = false
+  else if (flags.mp4 !== undefined) spec.mp4 = flagTrue(flags, 'mp4')
+  if (flags.displayUrl !== undefined) spec.displayUrl = flags.displayUrl
+  if (flags.cwd !== undefined) spec.cwd = flags.cwd
+  return spec
+}
 
 const MIME_TYPES = {
   '.png': 'image/png',
@@ -155,7 +186,9 @@ async function interactiveSpec(flags) {
     badge: flags.badge === 'true',
     emojis: flags.emojis === 'true',
     photos: flags.photos === 'true',
+    voiceover: flags.voiceover || 'auto',
   }
+  applyRenderFlags(spec, flags)
   console.log('\n— Your spec —')
   console.log(JSON.stringify(spec, null, 2))
   if (!flags.yes) {
@@ -244,7 +277,7 @@ async function buildOutputs(spec, outDir) {
   let voiceDir = join(outDir, 'voice')
   let voiceNote = 'silent (captions only)'
   let voiceoverError = ''
-  const voMode = ['off', 'edge', 'sapi', 'elevenlabs'].includes(spec.voiceover) ? spec.voiceover : 'auto'
+  const voMode = ['off', 'edge', 'sapi', 'elevenlabs', 'piper', 'kokoro'].includes(spec.voiceover) ? spec.voiceover : 'auto'
   if (voMode !== 'off') {
     try {
       console.log('🎙️  Recording voiceover…')
@@ -289,25 +322,54 @@ async function buildOutputs(spec, outDir) {
   await writeFile(join(outDir, 'script.txt'), scriptTxt)
   await writeFile(join(outDir, 'plan.md'), planMd)
   await writeFile(srtPath, buildSrt(scenes, rate, voiceDurations, voiceClips))
+  let timingAcc = 0
+  const sceneTimings = scenes.map((sc, i) => {
+    const dur = voiceDurations[i] || estimateSeconds(sc.text, rate)
+    const start = voiceClips[i]?.offset ?? timingAcc
+    timingAcc = Math.max(timingAcc, start + dur)
+    return { id: sc.id, start, duration: dur }
+  })
+  const [outWidth, outHeight] = videoSize(format, quality)
+  const resolvedSpec = {
+    ...spec,
+    ...brief,
+    format,
+    quality,
+    fps,
+    bpm,
+    snapToBeat,
+    layout,
+    frame,
+    voice: voice.id,
+    accent: voice.accent,
+    gender: voice.gender,
+    theme,
+    background,
+    captionStyle,
+    music,
+    badge,
+    emojis,
+    voiceover: voMode,
+    url: spec.url || undefined,
+    cmd: spec.cmd || undefined,
+    steps: spec.steps || undefined,
+    displayUrl: spec.displayUrl || undefined,
+    cwd: spec.cwd || undefined,
+    customTheme: spec.customTheme || undefined,
+    logo: spec.logo || undefined,
+    musicTrack: spec.musicTrack || undefined,
+    mp4: spec.mp4,
+    deterministic: spec.deterministic,
+    lengthSec: brief.lengthSec,
+    mode,
+  }
   await writeFile(join(outDir, 'project.json'), JSON.stringify({
-    spec: {
-      ...brief,
-      format,
-      voice: voice.id,
-      accent: voice.accent,
-      gender: voice.gender,
-      theme,
-      background,
-      frame,
-      layout: spec.layout || 'default',
-      captionStyle,
-      music,
-      badge,
-      emojis,
-      voiceover: voMode,
-      url: spec.url || undefined,
-    },
+    spec: resolvedSpec,
     hooks, plan, scenes, score, social,
+    timings: sceneTimings,
+    durationSec: Number(timingAcc.toFixed(3)),
+    width: outWidth,
+    height: outHeight,
     voiceover: voiceNote,
     voiceoverError: voiceoverError || undefined,
   }, null, 2))
@@ -337,19 +399,24 @@ async function buildOutputs(spec, outDir) {
     const cap = await captureApp({
       url: spec.url,
       cmd: spec.cmd,
+      cwd: spec.cwd || process.cwd(),
       steps: spec.steps || [],
       sceneDurations: captureDurations,
       format,
       quality,
-      durationSec: Math.max(8, score.estSeconds),
+      durationSec: Math.max(8, timingAcc),
       outVideo: rawCapture,
     })
     screenVideoPath = rawCapture
     captureEvents = cap.events || []
     screenStartOffset = cap.startOffsetSec || 0
+    if (cap.warnings?.length) {
+      console.log('   ⚠️ capture warnings:')
+      cap.warnings.forEach((w) => console.log(`      • ${w}`))
+    }
   }
 
-  const useDeterministic = !screenVideoPath && ffmpegAvailable && spec.mp4 !== false && (spec.deterministic === true || fps === 60 || quality === '1080p')
+  const useDeterministic = !screenVideoPath && ffmpegAvailable && spec.mp4 !== false && spec.deterministic !== false
   if (useDeterministic) {
     console.log(`🎬 Rendering deterministic ${quality} @ ${fps}fps MP4 (frame-stepped)…`)
     let lastPct = -1
@@ -359,6 +426,7 @@ async function buildOutputs(spec, outDir) {
       appUrl: spec.displayUrl || (spec.url && !/localhost|127\.0\.0\.1/.test(spec.url) ? spec.url : ''),
       captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, bpm, snapToBeat, layout,
       quality, fps, logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
+      musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
       outMp4, outPreview, outThumbnail,
       onProgress: (pct) => {
         if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
@@ -394,8 +462,10 @@ async function buildOutputs(spec, outDir) {
   let primaryVideo = 'video.webm'
   try { if ((await stat(outMp4)).size > 0) primaryVideo = 'video.mp4' } catch { /* use webm */ }
 
-  await writeFile(join(outDir, 'embed.html'), `<figure class="vidsmith-video">\n  <video controls playsinline poster="preview.png" src="${primaryVideo}" style="width:100%;max-width:480px;border-radius:12px"></video>\n  <figcaption>${brief.idea.replace(/</g, '')}</figcaption>\n</figure>\n`)
-  await writeFile(join(outDir, 'player.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brief.idea.replace(/</g, '')}</title><style>body{margin:0;background:#101014;color:#f4f4f5;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px}video{width:min(92vw,720px);border-radius:16px}h1{font-size:18px;text-align:center} .links{text-align:center;margin-top:12px} a{color:#ff4d24}</style></head><body><main><h1>${brief.idea.replace(/</g, '')}</h1><video controls playsinline poster="preview.png" src="${primaryVideo}"></video><p class="links"><a href="script.txt">Script</a> · <a href="captions.srt">Captions (.srt)</a> · <a href="POSTING.md">Posting checklist</a></p></main></body></html>`)
+  const safeIdea = escapeHtml(brief.idea)
+  const safeVideoFile = escapeHtml(primaryVideo)
+  await writeFile(join(outDir, 'embed.html'), `<figure class="vidsmith-video">\n  <video controls playsinline poster="preview.png" src="${safeVideoFile}" style="width:100%;max-width:480px;border-radius:12px"></video>\n  <figcaption>${safeIdea}</figcaption>\n</figure>\n`)
+  await writeFile(join(outDir, 'player.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeIdea}</title><style>body{margin:0;background:#101014;color:#f4f4f5;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px}video{width:min(92vw,720px);border-radius:16px}h1{font-size:18px;text-align:center} .links{text-align:center;margin-top:12px} a{color:#ff4d24}</style></head><body><main><h1>${safeIdea}</h1><video controls playsinline poster="preview.png" src="${safeVideoFile}"></video><p class="links"><a href="script.txt">Script</a> · <a href="captions.srt">Captions (.srt)</a> · <a href="POSTING.md">Posting checklist</a></p></main></body></html>`)
 
   const evalRes = await evaluateOutput(outDir)
   console.log('\n🔎 Evaluation:')
@@ -430,17 +500,49 @@ export async function inspectRepoForSpec(repoDir, fallbackIdea = '') {
   const name = pkg?.name || h1 || 'Project Demo'
   const desc = pkg?.description || ''
   const idea = fallbackIdea || (desc ? `${name}: ${desc.slice(0, 64)}` : `${name} Walkthrough`)
+
+  const files = await readdir(repoDir).catch(() => [])
+  const pm = files.includes('pnpm-lock.yaml') ? 'pnpm'
+    : files.includes('yarn.lock') ? 'yarn'
+      : files.includes('bun.lock') || files.includes('bun.lockb') ? 'bun'
+        : 'npm'
+
+  const scripts = pkg?.scripts || {}
+  const deps = { ...(pkg?.dependencies || {}), ...(pkg?.devDependencies || {}) }
+  const scriptName = ['dev', 'start', 'serve', 'preview'].find((k) => typeof scripts[k] === 'string' && scripts[k].trim())
+  const scriptBody = scriptName ? String(scripts[scriptName]).toLowerCase() : ''
+  const has = (dep) => Boolean(deps[dep])
+
+  let stack = ''
+  let port = 0
+  if (has('next') || /\bnext\s+dev\b/.test(scriptBody)) { stack = 'next'; port = 3000 }
+  else if (has('nuxt') || /\bnuxt\s+dev\b/.test(scriptBody)) { stack = 'nuxt'; port = 3000 }
+  else if (has('astro') || /\bastro\s+dev\b/.test(scriptBody)) { stack = 'astro'; port = 4321 }
+  else if (has('@angular/core') || /\bng\s+serve\b/.test(scriptBody)) { stack = 'angular'; port = 4200 }
+  else if (has('react-scripts') || /\breact-scripts\s+start\b/.test(scriptBody)) { stack = 'cra'; port = 3000 }
+  else if (has('@remix-run/dev') || /\bremix\s+(dev|vite)\b/.test(scriptBody)) { stack = 'remix'; port = 3000 }
+  else if (has('vite') || /\bvite\b/.test(scriptBody)) { stack = 'vite'; port = 5173 }
+  else if (has('vue-cli-service') || /\bvue-cli-service\s+serve\b/.test(scriptBody)) { stack = 'vue-cli'; port = 8080 }
+  else if (/\bhttp-server\b|\bserve\b|\bwebpack-dev-server\b/.test(scriptBody)) { stack = 'static'; port = 8080 }
+
   let cmd = ''
-  let url = ''
-  if (pkg?.scripts?.dev) {
-    cmd = `npm --prefix "${repoDir}" run dev`
-    const isNext = Boolean(pkg.dependencies?.next || pkg.devDependencies?.next || /\bnext\b/i.test(pkg.scripts.dev))
-    url = isNext ? 'http://localhost:3000' : 'http://localhost:5173'
-  } else if (pkg?.scripts?.start) {
-    cmd = `npm --prefix "${repoDir}" start`
-    url = 'http://localhost:3000'
+  if (scriptName) {
+    const runner = pm === 'yarn' ? 'yarn' : pm === 'pnpm' ? 'pnpm' : pm === 'bun' ? 'bun' : 'npm'
+    cmd = scriptName === 'start' && runner === 'npm' ? 'npm start' : `${runner} run ${scriptName}`
   }
-  return { idea, cmd, url, cwd: repoDir }
+  const url = port ? `http://localhost:${port}` : ''
+  return { idea, cmd, url, cwd: repoDir, stack: stack || 'unknown', packageManager: pm, script: scriptName || '' }
+}
+
+async function writeRootIndex(outDir, results, spec) {
+  const cards = results.map((r, i) => {
+    const f = ['16:9', '9:16', '1:1'][i]
+    const dir = ['16x9', '9x16', '1x1'][i]
+    const rel = r?.outDir ? r.outDir.replace(outDir, '').replace(/^[\\/]+/, '').replace(/\\/g, '/') : dir
+    return `<article><h2>${escapeHtml(f)}</h2><a href="${escapeHtml(rel)}/player.html"><video controls playsinline poster="${escapeHtml(rel)}/preview.png" src="${escapeHtml(rel)}/video.mp4"></video></a><p><a href="${escapeHtml(rel)}/video.mp4">Download MP4</a> · <a href="${escapeHtml(rel)}/player.html">Player</a> · <a href="${escapeHtml(rel)}/eval.json">Evaluation</a></p></article>`
+  }).join('\n')
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(spec.idea || 'Vidsmith outputs')} — All formats</title><style>body{margin:0;padding:32px;background:#101014;color:#f4f4f5;font-family:system-ui,sans-serif}h1{letter-spacing:-.03em}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px}article{background:#17171d;border:1px solid #2a2a33;border-radius:14px;padding:16px}video{width:100%;border-radius:10px;background:#000}a{color:#ff6b45}</style></head><body><h1>${escapeHtml(spec.idea || 'Vidsmith outputs')}</h1><p>Three aspect ratios, one source spec.</p><main>${cards}</main></body></html>`
+  await writeFile(join(outDir, 'index.html'), html)
 }
 
 async function runFormats(spec, outDir, allFormats) {
@@ -455,6 +557,8 @@ async function runFormats(spec, outDir, allFormats) {
     console.log(`\n📐 Rendering ${f.format} -> ${join(outDir, f.dir)}`)
     results.push(await buildOutputs({ ...spec, format: f.format }, join(outDir, f.dir)))
   }
+  await writeRootIndex(outDir, results, spec).catch(() => {})
+  console.log(`\n🗂️  Root contact sheet: ${join(outDir, 'index.html')}`)
   return results
 }
 
@@ -527,12 +631,22 @@ async function main() {
       cmdLine = cmdLine || info.cmd
       url = url || info.url
       cwd = info.cwd
+      if (!url) {
+        throw new Error(`Could not detect a dev server URL in the cloned repo (stack: ${info.stack}). Pass --url http://localhost:PORT and --cmd "...", or use --url directly.`)
+      }
+      console.log(`   Detected ${info.stack} (${info.packageManager})${info.script ? ` · script "${info.script}"` : ''} · ${url}`)
       if (cmdLine && await readFile(join(repoTmp, 'package.json'), 'utf8').catch(() => '')) {
-        console.log('📥 Installing repo dependencies…')
-        await execAsync('npm', ['install', '--silent'], repoTmp).catch(() => {})
+        if (flags.install === 'true') {
+          console.log('📥 Installing repo dependencies (--install, scripts disabled)…')
+          await execAsync('npm', ['install', '--ignore-scripts', '--silent'], repoTmp).catch((e) => {
+            console.log(`   ⚠️ npm install failed: ${String(e.message).slice(0, 180)}`)
+          })
+        } else {
+          console.log('   ℹ️ Dependencies not installed automatically. If the dev server fails, pre-install them or pass --install (runs npm install --ignore-scripts).')
+        }
       }
     }
-    if (!url && !flags.repo) { console.error('Usage: node cli.js demo (--url http://localhost:5173 | --repo <github-url>) [--cmd "npm run dev"] [--mode launch|hackathon|tutorial|walkthrough] [--idea "..."] [--format 16:9] [--all-formats] [--out DIR]'); closeRl(); process.exit(1) }
+    if (!url) { console.error('Usage: node cli.js demo (--url http://localhost:5173 | --repo <github-url>) [--cmd "npm run dev"] [--install] [--mode launch|hackathon|tutorial|walkthrough] [--idea "..."] [--format 16:9] [--all-formats] [--out DIR]'); closeRl(); process.exit(1) }
     const demoMode = flags.mode || 'launch'
     const spec = {
       idea: detectedIdea || `Live demo of ${url}`,
@@ -561,7 +675,14 @@ async function main() {
       url,
       cmd: cmdLine,
       cwd,
+      bpm: Number(flags.bpm) || 120,
+      snapToBeat: flagTrue(flags, 'snap-beat'),
+      customTheme: undefined,
+      logo: flags.logo || undefined,
+      musicTrack: flags.musicTrack || undefined,
+      elevenLabsKey: flags['elevenlabs-key'] || flags.elevenLabsKey || undefined,
     }
+    applyRenderFlags(spec, flags)
     closeRl()
     const outDir = resolve(flags.out || join('vidsmith-output', slugify(spec.idea)))
     try {
@@ -574,9 +695,11 @@ async function main() {
 
   if (cmd === 'run') {
     if (!positional) { console.error('Usage: node cli.js run <spec.json> [--all-formats] [--out DIR]'); closeRl(); process.exit(1) }
-    const spec = JSON.parse(await readFile(positional, 'utf8'))
+    const raw = JSON.parse(await readFile(positional, 'utf8'))
+    const spec = raw && raw.spec && !raw.idea ? raw.spec : raw
+    applyRenderFlags(spec, flags)
     closeRl()
-    const outDir = resolve(flags.out || join('vidsmith-output', slugify(spec.idea)))
+    const outDir = resolve(flags.out || join('vidsmith-output', slugify(spec.idea || 'video')))
     await runFormats(spec, outDir, flags['all-formats'] === 'true')
     return
   }
@@ -584,15 +707,34 @@ async function main() {
   console.log(`Vidsmith CLI engine (terminal-only, zero dashboard)
 
 Usage:
-  node cli.js create [--idea "..."] [--format portrait|landscape|square] [--accent in|us|uk] [--gender male|female] [--voice priya] [--theme editorial-light|clean-dark|warm-paper|forest-ink|slate-blue|none] [--frame clean|none|minimal|browser] [--bg solid|subtle-gradient|none] [--yes] [--out DIR]
-  node cli.js demo --url http://localhost:5173 [--cmd "npm run dev"] [--idea "..."] [--format 16:9] [--accent in|us|uk] [--gender male|female] [--theme editorial-light] [--frame clean|none] [--out DIR]
-  node cli.js run spec.json [--out DIR]
+  node cli.js create [--idea "..."] [--format portrait|landscape|square] [--accent in|us|uk] [--gender male|female] [--voice priya] [--theme editorial-light|clean-dark|warm-paper|forest-ink|slate-blue|none] [--frame clean|none|minimal|browser] [--bg solid|subtle-gradient|none] [--yes] [--all-formats] [--out DIR]
+  node cli.js demo (--url http://localhost:5173 | --repo <github-url>) [--cmd "npm run dev"] [--install] [--idea "..."] [--mode launch|hackathon|tutorial|walkthrough] [--format 16:9] [--all-formats] [--cwd DIR] [--out DIR]
+  node cli.js run spec.json [--out DIR] [--all-formats]
   node cli.js eval <output-dir>
+  node cli.js review <output-dir>
   node cli.js voices
+  node cli.js pitch --idea "..."
+
+Render flags (create/demo/run):
+  --mp4 | --no-mp4          force or disable H.264/AAC MP4 export
+  --deterministic | --no-deterministic
+                            frame-stepped renderer (default on when ffmpeg exists)
+  --quality 720p|1080p      output resolution
+  --fps 30|60               frame rate
+  --bpm 120 --snap-beat     music tempo and beat-snapped scene timing
+  --music off|subtle|lofi|cinematic  procedural music bed
+  --musicTrack FILE         custom audio track
+  --logo FILE               watermark image
+  --voiceover auto|edge|piper|kokoro|sapi|elevenlabs|off
+  --captionStyle bold|clean|neon|minimal|none
+  --displayUrl TEXT         browser chrome address shown in demo scenes
+  --cwd DIR                 working directory for --cmd and capture steps
+  --elevenlabs-key KEY      ElevenLabs API key (or ELEVENLABS_API_KEY)
 
 Spec JSON keys: idea, audience, platform, format, lengthSec, voice, accent,
 gender, theme, customTheme, background, frame, captionStyle, music, badge,
-emojis, photos, voiceover, url, cmd, steps, scenes.`)
+emojis, photos, voiceover, url, cmd, steps, scenes, quality, fps, snapToBeat,
+bpm, logo, musicTrack, mp4, deterministic, displayUrl, cwd.`)
   closeRl()
 }
 

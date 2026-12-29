@@ -1,8 +1,23 @@
 {
   "name": "vidsmith",
   "private": false,
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "description": "Programmable video studio: script, neural voice, live app capture, captions, MP4 mastering and QA from the terminal, browser or coding agent.",
+  "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tanushbhootra576/vidsmith.git"
+  },
+  "keywords": [
+    "video",
+    "video-generation",
+    "text-to-speech",
+    "playwright",
+    "ffmpeg",
+    "cli",
+    "agent-skill"
+  ],
   "bin": {
     "vidsmith": "./engine/cli.js"
   },
