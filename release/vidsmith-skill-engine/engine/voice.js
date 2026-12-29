@@ -4,9 +4,10 @@
 //        "sapi" (Windows built-in voices, offline),
 //        "elevenlabs" (cloud voices, needs ELEVENLABS_API_KEY),
 //        "off". Returns clips [{ offset, b64, mime, file }] or null.
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { existsSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { estimateSeconds } from './brain.js'
@@ -214,8 +215,66 @@ export function mp3Duration(buf) {
   return total
 }
 
+export async function detectOfflineNeural() {
+  const modelEnv = process.env.VIDSMITH_PIPER_MODEL || ''
+  let modelPath = modelEnv && existsSync(modelEnv) ? modelEnv : ''
+  if (!modelPath) {
+    const modelsDir = join(homedir(), '.vidsmith', 'models')
+    const files = await readdir(modelsDir).catch(() => [])
+    const onnx = files.find((f) => f.endsWith('.onnx'))
+    if (onnx) modelPath = join(modelsDir, onnx)
+  }
+  if (modelPath) {
+    for (const [cmd, baseArgs] of [['piper', []], ['python', ['-m', 'piper']]]) {
+      try {
+        await run(cmd, [...baseArgs, '--help'], 5000)
+        return { kind: 'piper', cmd, baseArgs, modelPath }
+      } catch { /* try next */ }
+    }
+  }
+  for (const [cmd, baseArgs] of [['kokoro-tts', []], ['python', ['-m', 'kokoro_onnx']]]) {
+    try {
+      await run(cmd, [...baseArgs, '--help'], 5000)
+      return { kind: 'kokoro', cmd, baseArgs, modelPath: '' }
+    } catch { /* try next */ }
+  }
+  return null
+}
+
+function runWithStdin(cmd, args, text, timeoutMs = 60000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs })
+    let stderr = ''
+    child.stderr.on('data', (d) => { stderr += d.toString() })
+    child.on('error', reject)
+    child.on('close', (code) => {
+      if (code === 0) resolve()
+      else reject(new Error(`${cmd} failed (${code}): ${stderr.slice(-400)}`))
+    })
+    child.stdin.write(text)
+    child.stdin.end()
+  })
+}
+
+async function offlineNeuralClips(scenes, voice, offsets, dir, runner) {
+  const clips = []
+  for (let i = 0; i < scenes.length; i++) {
+    const file = `scene-${i + 1}.wav`
+    const outPath = join(dir, file)
+    const spoken = normalizeSpokenText(scenes[i].text)
+    if (runner.kind === 'piper') {
+      await runWithStdin(runner.cmd, [...runner.baseArgs, '--model', runner.modelPath, '--output_file', outPath], spoken)
+    } else {
+      await runWithStdin(runner.cmd, [...runner.baseArgs, '--output', outPath], spoken)
+    }
+    const buf = await readFile(outPath)
+    clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/wav', file })
+  }
+  return { clips, note: `Offline neural ${runner.kind} (${voice.name})`, log: '' }
+}
+
 /**
- * @param mode "auto" | "edge" | "sapi" | "elevenlabs" | "off"
+ * @param mode "auto" | "edge" | "piper" | "kokoro" | "sapi" | "elevenlabs" | "off"
  */
 export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiKey } = {}) {
   if (mode === 'off') return null
@@ -244,6 +303,14 @@ export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiK
       }
     } else if (mode === 'edge') {
       throw new Error('edge-tts not found. Install with: pip install edge-tts')
+    }
+  }
+  if (!res && (mode === 'auto' || mode === 'piper' || mode === 'kokoro')) {
+    const offlineNeural = await detectOfflineNeural()
+    if (offlineNeural) {
+      res = await offlineNeuralClips(scenes, voice, offsets, dir, offlineNeural).catch(() => null)
+    } else if (mode === 'piper' || mode === 'kokoro') {
+      throw new Error(`${mode} requested but no local neural TTS binary/model found.`)
     }
   }
   if (!res && mode !== 'elevenlabs') res = await sapiClips(scenes, voice, offsets, dir)

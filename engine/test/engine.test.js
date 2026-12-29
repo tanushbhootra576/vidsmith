@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import {
   buildChapters, buildSrt, fixScript, generateDirections, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat,
 } from '../brain.js'
-import { mp3Duration, normalizeSpokenText, parseVttCues, wavDuration } from '../voice.js'
+import { detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, wavDuration } from '../voice.js'
 import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
 import { loadDataUri, parseArgs } from '../cli.js'
 import { LOUDNORM_FILTER, hasAudioStream } from '../edit.js'
@@ -173,6 +173,11 @@ test('parseVttCues parses WebVTT timestamps and buildSrt uses exact cues', () =>
   const srt = buildSrt([{ text: 'Hello world from Vidsmith' }], 1, [2.5], [{ cues }])
   assert.match(srt, /00:00:00,100 --> 00:00:01,250\nHello world/)
   assert.match(srt, /00:00:01,250 --> 00:00:02,400\nfrom Vidsmith/)
+})
+
+test('detectOfflineNeural probes safely without throwing', async () => {
+  const res = await detectOfflineNeural()
+  assert.ok(res === null || (typeof res.kind === 'string' && typeof res.cmd === 'string'))
 })
 
 test('skill and release engine copies stay synchronized with source', async () => {
