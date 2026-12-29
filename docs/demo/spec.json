@@ -1,0 +1,90 @@
+{
+  "idea": "Vidsmith — make video like you ship code",
+  "audience": "developers and creators",
+  "platform": "GitHub README and landing page",
+  "tone": "confident, clear, energetic",
+  "goal": "Star the repo",
+  "format": "16:9",
+  "lengthSec": 36,
+  "mode": "launch",
+  "voice": "zara",
+  "accent": "us",
+  "gender": "female",
+  "theme": "custom",
+  "customTheme": {
+    "id": "vidsmith",
+    "name": "Vidsmith Ink",
+    "bg": "#0d0d12",
+    "fg": "#f4efe4",
+    "accent": "#ff5a2a",
+    "muted": "#a8a4b3",
+    "surface": "#15151c",
+    "border": "rgba(244,239,228,0.14)"
+  },
+  "background": "solid",
+  "frame": "clean",
+  "captionStyle": "bold",
+  "music": "ambient",
+  "bpm": 110,
+  "voiceover": "auto",
+  "quality": "720p",
+  "fps": 30,
+  "deterministic": true,
+  "mp4": true,
+  "scenes": [
+    {
+      "id": "hook",
+      "role": "Hook",
+      "visualType": "text-mask",
+      "headline": "VIDSMITH",
+      "text": "What if making a demo video was just one command?",
+      "visual": "bold brand title card"
+    },
+    {
+      "id": "terminal",
+      "role": "Proof",
+      "visualType": "terminal",
+      "terminalLines": [
+        { "kind": "cmd", "text": "npx vidsmith demo --repo your-org/your-app --mode hackathon" },
+        { "kind": "out", "text": "Cloning repo… detecting Vite dev server on :3000" },
+        { "kind": "out", "text": "Writing script… recording live UI… generating voiceover" },
+        { "kind": "out", "text": "eval.json: all checks passed (0 fails)" }
+      ],
+      "text": "Point it at any repo, or your live app. Vidsmith writes the script, records the real interface, and adds a neural voiceover.",
+      "visual": "live terminal run"
+    },
+    {
+      "id": "pipeline",
+      "role": "How it works",
+      "visualType": "diagram",
+      "nodes": ["Script", "Voice", "Capture", "MP4"],
+      "text": "Captions stay word synced. Scenes are rendered frame by frame, then mastered with a clean soundtrack.",
+      "visual": "pipeline diagram"
+    },
+    {
+      "id": "master",
+      "role": "Quality",
+      "visualType": "stat",
+      "stat": { "value": 14, "prefix": "-", "suffix": "", "label": "LUFS audio master target" },
+      "text": "Audio lands at minus fourteen loudness units, and the built in eval gate checks every render before you ship it.",
+      "visual": "audio master stat"
+    },
+    {
+      "id": "formats",
+      "role": "One spec many cuts",
+      "visualType": "compare",
+      "beforeLabel": "MANUAL EDIT",
+      "afterLabel": "VIDSMITH",
+      "text": "Hours in a timeline, or one spec exported for widescreen, vertical, and square in a single run.",
+      "visual": "before and after comparison"
+    },
+    {
+      "id": "cta",
+      "role": "CTA",
+      "visualType": "text-mask",
+      "headline": "OPEN SOURCE",
+      "text": "Free, MIT licensed, and built in the open. Star Vidsmith on GitHub, and make your next video in one command.",
+      "visual": "open source call to action"
+    }
+  ]
+}

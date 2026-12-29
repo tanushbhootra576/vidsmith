@@ -12,7 +12,9 @@ dist
 dist-ssr
 vidsmith-output
 vidsmith-video
+.playwright-mcp
 *.local
+*.tsbuildinfo
 
 # Editor directories and files
 .vscode/*

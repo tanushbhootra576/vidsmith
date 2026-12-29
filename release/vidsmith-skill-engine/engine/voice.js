@@ -135,11 +135,46 @@ async function detectEdgeTts() {
   return null
 }
 
+/**
+ * Edge TTS emits subtitle cues for the normalized spoken text. Re-align those
+ * timings onto the original scene copy so captions and SRT keep the author's
+ * casing, acronyms, and punctuation.
+ */
+export function realignCueText(cues, originalText) {
+  const list = Array.isArray(cues) ? cues : []
+  const original = String(originalText || '').trim()
+  if (!list.length || !original) return list
+  const origWords = original.split(/\s+/).filter(Boolean)
+  if (!origWords.length) return list
+  if (list.length === 1) return [{ ...list[0], text: original }]
+  const counts = list.map((c) => String(c.text || '').trim().split(/\s+/).filter(Boolean).length || 1)
+  const total = counts.reduce((a, b) => a + b, 0)
+  const out = []
+  let idx = 0
+  for (let i = 0; i < list.length; i++) {
+    const remainingCues = list.length - i - 1
+    const remainingWords = origWords.length - idx
+    let take = i === list.length - 1
+      ? remainingWords
+      : Math.round((counts[i] / total) * origWords.length)
+    if (i < list.length - 1) take = Math.max(1, Math.min(take, remainingWords - remainingCues))
+    else take = Math.max(0, take)
+    const text = origWords.slice(idx, idx + take).join(' ')
+    idx += take
+    if (text) out.push({ ...list[i], text })
+  }
+  return out
+}
+
 export function normalizeSpokenText(text) {
   return String(text || '')
     .replace(/\s*[—–]{1,2}\s*/g, ', ')
-    .replace(/\bTheSuperRAG\b/gi, 'The Super Rag')
-    .replace(/\bSuperRAG\b/gi, 'Super Rag')
+    // Split glued CamelCase / PascalCase names so TTS reads each word.
+    .replace(/\bThe([A-Z][a-z])/g, 'The $1')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    // Title-case all-caps acronyms so "RAG" reads as a word, not letters.
+    .replace(/\b([A-Z]{2,})\b/g, (m) => m[0] + m.slice(1).toLowerCase())
+    .replace(/\s{2,}/g, ' ')
     .trim()
 }
 
@@ -198,7 +233,7 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') 
     let hit = null
     let hitVoice = ''
     for (const vName of voiceCandidates) {
-      const key = cacheDir ? hashSceneKey({ engine: 'edge', spoken, voice: vName, rate: cfg.rate, pitch: cfg.pitch }) : ''
+      const key = cacheDir ? hashSceneKey({ engine: 'edge', v: 2, spoken, voice: vName, rate: cfg.rate, pitch: cfg.pitch }) : ''
       const cached = key ? await getCachedVoice(cacheDir, key) : null
       if (cached) { hit = cached; hitVoice = vName; break }
     }
@@ -236,8 +271,8 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') 
 
     const buf = await readFile(outPath)
     const vttRaw = await readFile(vttPath, 'utf8').catch(() => '')
-    const cues = parseVttCues(vttRaw)
-    const usedKey = cacheDir ? hashSceneKey({ engine: 'edge', spoken, voice: chosenVoice, rate: cfg.rate, pitch: cfg.pitch }) : ''
+    const cues = realignCueText(parseVttCues(vttRaw), scenes[i].text)
+    const usedKey = cacheDir ? hashSceneKey({ engine: 'edge', v: 2, spoken, voice: chosenVoice, rate: cfg.rate, pitch: cfg.pitch }) : ''
     if (usedKey) await saveCachedVoice(cacheDir, usedKey, { buf, mime: 'audio/mpeg', ext: 'mp3', cues })
     clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/mpeg', file, cues })
   }

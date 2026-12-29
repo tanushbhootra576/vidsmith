@@ -1,43 +1,76 @@
-<p align="center">
-  <img src="public/logo.svg" alt="Vidsmith" height="56" />
-</p>
+<div align="center">
 
-<h3 align="center">Turn any repo, live app, or idea into a mastered demo video — from one terminal command.</h3>
+<img src="public/logo.svg" alt="Vidsmith" height="64" />
 
-<p align="center">
-  Script &nbsp;·&nbsp; Neural Voice &nbsp;·&nbsp; Live Playwright &amp; CLI Capture &nbsp;·&nbsp; Word-Synced Captions &nbsp;·&nbsp; <code>-14 LUFS</code> Master &nbsp;·&nbsp; Automated QA
-</p>
+# Vidsmith
 
-<p align="center">
-  <a href="#30-second-quick-start">Quick Start</a> &bull;
-  <a href="#why-vidsmith">Why Vidsmith</a> &bull;
-  <a href="#modes--visual-cards">Modes &amp; Cards</a> &bull;
-  <a href="#use-with-your-coding-agent">Agent Skill</a> &bull;
-  <a href="#spec--flags-reference">Spec &amp; Flags</a>
-</p>
+**Turn any repo, live app, or idea into a finished short video — from one command.**
+
+Script · Neural voiceover · Live app capture · Word-synced captions · `-14 LUFS` audio master · Automated QA
+
+[![CI](https://github.com/tanushbhootra576/vidsmith/actions/workflows/ci.yml/badge.svg)](https://github.com/tanushbhootra576/vidsmith/actions/workflows/ci.yml)
+[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%3E%3D20-339933?logo=nodejs&logoColor=white)](https://nodejs.org)
+[![GitHub stars](https://img.shields.io/github/stars/tanushbhootra576/vidsmith?style=flat&logo=github)](https://github.com/tanushbhootra576/vidsmith/stargazers)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-ff5a2a.svg)](CONTRIBUTING.md)
+
+[Watch the demo](public/demo/vidsmith-demo.mp4) · [Quick start](#quick-start) · [Web Studio](#web-studio) · [CLI reference](#cli-reference) · [Agent skill](#use-with-your-coding-agent) · [Contributing](CONTRIBUTING.md)
+
+</div>
 
 ---
 
-**Stop recording 14 takes in OBS.** Point Vidsmith at a GitHub repo, a local dev server, or a topic—it writes the script, generates neural voiceover, drives a real browser or executes real CLI commands, syncs word-level captions, masters the audio to `-14 LUFS`, and verifies the final `video.mp4` before you even open it.
+<a href="public/demo/vidsmith-demo.mp4">
+  <img src="public/demo/poster.png" alt="Watch the 40 second Vidsmith demo rendered by Vidsmith itself" width="100%" />
+</a>
 
-No timelines. No required API keys. Works 100% locally.
+<p align="center">
+  <a href="public/demo/vidsmith-demo.mp4"><strong>▶ Watch the 40-second demo</strong></a>
+  &nbsp;·&nbsp; rendered end-to-end by Vidsmith from <a href="docs/demo/spec.json"><code>docs/demo/spec.json</code></a>
+</p>
 
 ---
 
 ## Why Vidsmith
 
-| Manual Video Workflow | Vidsmith |
+Making a demo video for a project usually means recording 14 takes, hand-timing subtitles, fighting your editor for a vertical cut, and guessing whether the audio is too quiet. Vidsmith replaces that with a reproducible pipeline:
+
+| Manual video workflow | Vidsmith |
 |---|---|
-| Record screen, mess up a click, re-record | **Playwright + CLI capture** drives your app &amp; streams real terminal output deterministically |
-| Export audio to TTS site, slice clips by hand | **Multi-tier voice engine** (`edge-tts` → offline `piper`/`kokoro` → SAPI) with **SHA-256 segment caching** |
-| Manually time SRT subtitles | **Exact word-level WebVTT cue sync** burned in with `clean`, `bold`, `neon`, or `minimal` styling |
-| Re-edit 3 times for YouTube, Reels, and X | **`--all-formats`** renders `16:9`, `9:16`, and `1:1` in one run, reusing cached voice clips |
-| Notice a bad line after exporting | **`vidsmith review <out>`** opens a click-to-edit browser studio to tweak any scene &amp; re-render |
-| Guess if audio/pacing is broken | **`vidsmith eval <out>`** audits streams, loudness (`-14 LUFS`), pace, and frame continuity |
+| Record the screen, miss a click, re-record | **Playwright capture** drives your real app and **live terminal capture** runs real commands |
+| Paste scripts into a TTS website, slice clips by hand | **Neural voiceover** with accent + voice presets and **SHA-256 clip caching** |
+| Hand-time subtitles in an editor | **Word-synced captions** burned into the frame, plus `captions.srt` |
+| Re-edit three times for YouTube, Reels, and square posts | **`--all-formats`** renders `16:9`, `9:16`, and `1:1` from one spec, reusing cached voice clips |
+| Notice a bad line after export | **`review`** opens a local click-to-edit studio that re-renders in the background |
+| Guess whether audio or pacing is broken | **`eval`** audits streams, resolution, loudness (`-14 LUFS`), pacing, and continuity into `eval.json` |
+
+No required API keys. No cloud upload. Everything runs locally on your machine.
 
 ---
 
-## 30-Second Quick Start
+## Highlights
+
+- **One command from idea to MP4** — script, voice, visuals, captions, music, mastering, and QA.
+- **Real capture, not mockups** — launch a local dev server or shallow-clone a public repo, then record the actual UI with Playwright.
+- **Frame-stepped deterministic renderer** — every frame is composed at exact integer timing; no dropped frames or screen-recorder jitter.
+- **Five rich visual card types** — `terminal`, `diagram`, `stat`, `compare`, and `text-mask` for videos that don't need a screen recording.
+- **Four storytelling modes** — `hackathon`, `launch`, `tutorial`, and `walkthrough`, each with its own scene structure and pacing.
+- **Ten voices across Indian, US, and UK English** — male and female neural voices, with offline fallbacks.
+- **Audio that is ready to publish** — procedural or custom music bed mixed with voiceover and normalized to `-14 LUFS` / `-1 dBTP`.
+- **Web Studio included** — plan scripts, preview visuals, pick voices, and export a CLI-ready spec in the browser.
+- **Agent skill included** — install `vidsmith-video` so your coding agent can plan and render videos for you.
+- **Zero-config extras** — SRT captions, posting pack, HTML player, embed snippet, thumbnails, and a `-14 LUFS` loudness report.
+
+---
+
+## Quick start
+
+### Requirements
+
+- **Node.js 20+**
+- **FFmpeg** — either on `PATH`, or via `pip install imageio-ffmpeg` (Vidsmith resolves it automatically)
+- **A voice backend** — `pip install edge-tts` for free neural voices, or use offline `piper` / `kokoro`, Windows SAPI, or ElevenLabs
+- **Playwright Chromium** for live app capture (or an installed Chrome/Edge browser; Vidsmith falls back automatically)
 
 ### Install
 
@@ -48,190 +81,234 @@ cd vidsmith
 npm install
 cd engine && npm install && cd ..
 
-# Free neural voices (edge-tts) + FFmpeg binary (imageio-ffmpeg)
+# Free neural voices + FFmpeg binary
 python -m pip install edge-tts imageio-ffmpeg
 ```
 
-*(If `ffmpeg` is already on your `PATH`, Vidsmith uses it automatically. For offline neural voices, install `piper` or `kokoro-tts`.)*
+`npm run video -- <command>` forwards everything to the CLI engine.
 
-### 1. One-Command GitHub Repo Demo
-Shallow-clone any repo, auto-detect its stack &amp; dev server, record a live walkthrough, and clean up:
+### 1. Idea to video
+
 ```bash
-npm run video -- demo --repo https://github.com/tanushbhootra576/TheSuperRAG --mode hackathon
+npm run video -- create --yes \
+  --idea "5 terminal shortcuts that save hours" \
+  --format landscape \
+  --accent in --gender female \
+  --theme clean-dark \
+  --quality 1080p --fps 30 \
+  --music ambient \
+  --out vidsmith-output/shortcuts
 ```
 
-### 2. Record Your Local App (`16:9` Tutorial)
+### 2. One-command repo demo
+
+Shallow-clone any public repo, auto-detect its stack and dev server, record a live walkthrough, and clean up the temp folder:
+
+```bash
+npm run video -- demo \
+  --repo https://github.com/your-org/your-app \
+  --mode hackathon \
+  --install
+```
+
+### 3. Record your local app
+
 ```bash
 npm run video -- demo \
   --url http://localhost:3456 \
   --cmd "npm run dev -- -p 3456" \
   --mode tutorial \
-  --accent in --gender male \
+  --accent us --gender male \
   --format 16:9 --out vidsmith-output/tutorial
 ```
 
-### 3. Render YouTube + Shorts + Square in One Shot
+### 4. One spec, every aspect ratio
+
 ```bash
 npm run video -- create --yes \
-  --idea "5 terminal shortcuts that save hours" \
-  --accent in --gender female \
+  --idea "How our CLI saves an hour a day" \
+  --accent uk --gender male \
   --quality 1080p --fps 60 \
-  --all-formats --out vidsmith-output/shortcuts
+  --all-formats --out vidsmith-output/all-cuts
 ```
 
-### 4. Review, Tweak, and Verify
+### 5. Review, refine, and verify
+
 ```bash
-npm run video -- review vidsmith-output/tutorial   # click-to-edit scene studio in your browser
-npm run video -- eval vidsmith-output/tutorial     # audit streams, loudness, pace & frames
-npm run video -- pitch --idea "My Project"         # preview 3 creative directions first
+npm run video -- review vidsmith-output/tutorial   # local click-to-edit studio + background re-render
+npm run video -- eval vidsmith-output/tutorial     # streams, loudness, pace, continuity report
+npm run video -- pitch --idea "Your product"       # three creative directions before you commit
+npm run video -- voices                            # every voice ID and neural mapping
 ```
 
 ---
 
-## How the Pipeline Works
+## What you get
 
-```
-  idea / --repo / spec.json
-             │
-             ▼
-     brain.js (script, beats, chapters, SRT)
-             │
-      ┌──────┴────────────────────────┐
-      ▼                               ▼
-  voice.js                        capture.js
-  • edge-tts + VTT word cues      • Playwright live UI actions
-  • piper / kokoro offline        • Real shell command stdout/stderr
-  • SHA-256 cache (~/.vidsmith)   • Deterministic frame-accurate capture
-      └──────┬────────────────────────┘
-             ▼
-     render.js + FFmpeg
-     • Split/full layouts, transitions, kinetic captions, beat-sync
-     • -14 LUFS audio mastering → video.mp4, video.webm, thumbnail.png
-             │
-             ▼
-     eval.js  ──►  review.js (local click-to-edit server)
-```
+Every run writes a self-contained, inspectable bundle to `--out`:
+
+| File | Purpose |
+|---|---|
+| `video.mp4` | H.264/AAC master (or per-ratio subfolders with `--all-formats`) |
+| `video.webm` | Web preview from the browser capture pass |
+| `thumbnail.png`, `preview.png` | Cover image and mid-video still |
+| `captions.srt` | Subtitle file synced to the real audio duration |
+| `script.txt`, `plan.md` | Final narration, visual notes, and the generated plan |
+| `project.json` | Full resolved spec, scene timings, score, and voiceover metadata |
+| `POSTING.md` | Post caption, hashtags, and chapter list |
+| `player.html`, `embed.html` | Ready-to-open local player and embed snippet |
+| `eval.json`, `eval/frame-*.png` | Automated QA verdict plus extracted inspection frames |
 
 ---
 
-## Modes &amp; Visual Cards
+## How it works
 
-Pick the storytelling format that fits your video:
+```mermaid
+flowchart TD
+    A[idea / --repo / --url / spec.json] --> B[brain.js<br/>script, beats, captions, score]
+    B --> C{voice.js}
+    C -->|edge-tts / piper / kokoro / SAPI / ElevenLabs| D[voice clips + VTT cues<br/>SHA-256 cached]
+    B --> E[capture.js<br/>Playwright UI + terminal]
+    D --> F[render.js<br/>deterministic frame-stepped compositor]
+    E --> F
+    F --> G[edit.js<br/>FFmpeg encode + -14 LUFS master]
+    G --> H[eval.js<br/>streams, loudness, pace, continuity]
+    H --> I[review.js<br/>local click-to-edit studio]
+```
 
-- **`tutorial`** — Full-bleed `16:9` step-by-step walkthroughs. Types into inputs, uploads files, clicks buttons, waits for real responses, and highlights results.
-- **`launch`** — Split-screen (`54% / 34%`) product showcase pairing your live app with kinetic headlines, staggered `✓` checklists, and beat-locked cuts.
-- **`hackathon`** — *Hook → Live Working Proof → Architecture → Impact Stat → Repo CTA* in one tight cut.
-- **`walkthrough`** — Guided product tour with browser chrome, custom URL bar (`displayUrl`), and callout overlays.
-
-No UI to record? Mix **rich visual cards** directly in `spec.json`:
-- `terminal` — Animated shell card (supports live command execution via `commands` or scripted lines)
-- `diagram` — Node-and-arrow architecture flows
-- `stat` — Animated metric &amp; impact counters
-- `compare` — Before / after split comparison
-- `text-mask` — Bold kinetic typography hook
+Read [ARCHITECTURE.md](ARCHITECTURE.md) for the module-by-module breakdown.
 
 ---
 
-## Voices &amp; Caching
+## Modes
 
-Select by voice ID (`--voice priya`) or accent + gender (`--accent in|us|uk --gender male|female`):
+| Mode | Best for | Structure |
+|---|---|---|
+| `hackathon` | Demos, investor pitches, launch posts | Hook → live proof → architecture → impact stat → repo CTA |
+| `tutorial` | YouTube tutorials and docs | Topic intro → step-by-step capture → highlight result → next steps |
+| `launch` | Product launches and feature tours | Problem → checklist → live demo → metric → install command |
+| `walkthrough` | Guided product tours | Overview → primary workflow → CLI/API proof → summary |
+
+Mix **rich visual cards** directly into `spec.json` when there is no UI to record:
+
+- `terminal` — animated shell card; works with static lines or live command output
+- `diagram` — node-and-arrow architecture flow
+- `stat` — animated metric counter
+- `compare` — before/after split comparison
+- `text-mask` — kinetic typography title card
+
+---
+
+## Voices
+
+Select a voice by ID (`--voice priya`), or by accent and gender (`--accent in|us|uk --gender male|female`):
 
 | Accent | Male | Female |
 |---|---|---|
-| **Indian (`in`)** | `aarav`, `vikram` (`en-IN-PrabhatNeural`) | `priya` (`en-IN-NeerjaExpressiveNeural`), `meera` |
-| **US (`us`)** | `ryan` (`AndrewMultilingual`), `kabir` (`BrianMultilingual`) | `zara` (`AvaMultilingual`), `emma` (`EmmaMultilingual`) |
-| **UK (`uk`)** | `oliver` (`en-GB-OliverNeural`) | `hollie` (`en-GB-HollieNeural`) |
+| **Indian (`in`)** | `aarav`, `vikram` | `priya`, `meera` |
+| **US (`us`)** | `ryan`, `kabir` | `zara`, `emma` |
+| **UK (`uk`)** | `oliver` | `hollie` |
 
-- Run `npm run video -- voices` for the full list.
-- **Zero-recompute cache:** Voice clips and VTT timing cues are cached by SHA-256 (`text + voice + rate + engine`) in `~/.vidsmith/cache/voice`. Re-rendering a layout or exporting `--all-formats` skips already-synthesized scenes.
-- **Offline fallback chain:** `edge-tts` → local `piper` / `kokoro` neural TTS → Windows SAPI.
-
----
-
-## Use with Your Coding Agent
-
-Install the **`vidsmith-video`** skill once so Claude Code, OpenCode, or Antigravity can inspect any codebase, write a custom `spec.json`, and render the video for you:
-
-```powershell
-# Windows
-.\skill\install.ps1
-```
-```bash
-# macOS / Linux
-./skill/install.sh all
-```
-
-Then just ask your agent:
-> *"Use vidsmith-video to make a 16:9 hackathon demo of this repo with an Indian male voice."*
+- Run `npm run video -- voices` for the full mapping.
+- Voice clips and timing cues are cached in `~/.vidsmith/cache/voice`, keyed by text, voice, rate, pitch, and engine. Exporting multiple formats or re-rendering visuals does not re-synthesize audio.
+- Fallback order: `edge-tts` → local `piper` / `kokoro` → Windows SAPI. Pass `--voiceover elevenlabs --elevenlabs-key ...` to use ElevenLabs explicitly.
 
 ---
 
-## Spec &amp; Flags Reference
+## CLI reference
+
+```text
+node engine/cli.js create  --idea "..." [--yes] [render flags]
+node engine/cli.js demo    --repo <github-url> | --url <app-url> [--cmd "..."] [--mode launch|hackathon|tutorial|walkthrough]
+node engine/cli.js run     spec.json [--out DIR] [--all-formats]
+node engine/cli.js review  <output-dir>
+node engine/cli.js eval    <output-dir>
+node engine/cli.js pitch   --idea "..."
+node engine/cli.js voices
+```
+
+**Render flags**
+
+| Flag | Values | Notes |
+|---|---|---|
+| `--format` | `16:9`, `9:16`, `1:1` (or `portrait` / `landscape` / `square`) | Single output ratio |
+| `--all-formats` | flag | Render all three ratios from one spec |
+| `--quality` / `--fps` | `720p`, `1080p` / `30`, `60` | Output resolution and frame rate |
+| `--theme` | `editorial-light`, `clean-dark`, `warm-paper`, `forest-ink`, `slate-blue`, `custom`, `none` | Built-in or custom palette |
+| `--frame` | `clean`, `none`, `minimal`, `browser` | Screen-capture framing |
+| `--bg` | `solid`, `subtle-gradient`, `none` | Background treatment |
+| `--captionStyle` | `clean`, `bold`, `neon`, `minimal`, `none` | Burned-in caption style |
+| `--music` | `off`, `ambient`, `beat` | Procedural music bed |
+| `--bpm`, `--snap-beat` | number, flag | Tempo and beat-aligned timing |
+| `--voiceover` | `auto`, `edge`, `sapi`, `piper`, `kokoro`, `elevenlabs`, `off` | Voice backend |
+| `--logo` | path | Watermark image |
+| `--musicTrack` | path | Custom audio bed |
+| `--displayUrl` | text | Address bar text for browser framing |
+| `--deterministic` / `--no-deterministic` | flag | Frame-stepped renderer (default on when FFmpeg exists) |
+| `--mp4` / `--no-mp4` | flag | Force or disable MP4 export |
 
 <details>
-<summary>Example <code>spec.json</code>, CLI flags, and full output bundle</summary>
+<summary><strong>Example spec.json</strong></summary>
 
 ```json
 {
-  "idea": "TheSuperRAG: Stateless, Self-Healing RAG",
+  "idea": "Acme Analytics — dashboards that answer questions",
   "mode": "hackathon",
   "format": "16:9",
   "quality": "1080p",
-  "fps": 60,
+  "fps": 30,
   "layout": "split",
   "voice": "aarav",
-  "theme": "editorial-light",
-  "frame": "minimal",
-  "captionStyle": "clean",
-  "music": "beat",
-  "bpm": 120,
-  "snapToBeat": true,
-  "logo": "./public/favicon.svg",
-  "displayUrl": "github.com/you/your-repo",
+  "theme": "custom",
+  "customTheme": {
+    "bg": "#0d0d12",
+    "fg": "#f4efe4",
+    "accent": "#ff5a2a",
+    "muted": "#a8a4b3",
+    "surface": "#15151c",
+    "border": "rgba(244,239,228,0.14)"
+  },
+  "frame": "browser",
+  "captionStyle": "bold",
+  "music": "ambient",
+  "displayUrl": "github.com/your-org/your-app",
   "url": "http://localhost:3456",
   "cmd": "npm run dev -- -p 3456",
   "steps": [
-    { "scene": 1, "kind": "type", "target": "Ask a question", "value": "How does hybrid search work?" },
+    { "scene": 1, "kind": "type", "target": "Ask a question", "value": "Revenue by region this quarter" },
     { "scene": 1, "kind": "press", "value": "Enter" },
-    { "scene": 2, "kind": "waitFor", "target": "Sources", "value": "12000" },
-    { "scene": 2, "kind": "highlight", "target": "Sources" }
+    { "scene": 2, "kind": "waitFor", "target": "Revenue" },
+    { "scene": 2, "kind": "highlight", "target": "Revenue" }
   ],
   "scenes": [
     {
       "role": "Hook",
       "visualType": "text-mask",
-      "headline": "STATELESS RAG",
-      "transition": "halftone",
-      "text": "Most RAG backends store your files on disk and still hallucinate."
+      "headline": "ACME ANALYTICS",
+      "text": "Most dashboards make you hunt for the answer. This one just shows you."
     },
     {
-      "role": "Point",
+      "role": "Proof",
+      "visualType": "terminal",
+      "terminalLines": [
+        { "kind": "cmd", "text": "npx acme-analytics --port 3456" },
+        { "kind": "out", "text": "ready in 420ms · connected to warehouse" }
+      ],
+      "text": "Ask a question in plain English and get a cited chart in seconds."
+    },
+    {
+      "role": "Proof",
       "side": "left",
       "eyebrow": "LIVE QUERY",
-      "headline": "Cited. Scored. Streamed.",
-      "bullets": ["Client IndexedDB storage", "Hybrid dense + BM25", "Cross-encoder reranking"],
-      "transition": "zoom-morph",
-      "text": "Type a question and watch it stream a cited answer with confidence scores."
+      "headline": "Ask. Verify. Share.",
+      "bullets": ["Works on your warehouse", "Every number is traceable", "Share a live link"],
+      "text": "Type a question and watch it build a traceable answer."
     }
   ]
 }
 ```
 
-**CLI Flags:**
-- `--format`: `16:9`, `9:16`, `1:1` (or `--all-formats` for all three)
-- `--mode`: `launch`, `hackathon`, `tutorial`, `walkthrough`
-- `--layout`: `default`, `split`
-- `--quality` / `--fps`: `720p`, `1080p` / `30`, `60`
-- `--theme`: `editorial-light`, `clean-dark`, `warm-paper`, `forest-ink`, `slate-blue`, `none`
-- `--frame`: `clean`, `none`, `minimal`, `browser`
-- `--bg`: `solid`, `subtle-gradient`, `none`
-- `--captionStyle`: `clean`, `bold`, `neon`, `minimal`, `off`
-- `--music`: `off`, `ambient`, `beat` (`--bpm 120`, `--snap-beat`)
-- `--voiceover`: `auto`, `edge`, `sapi`, `elevenlabs`, `off`
-- `--repo`: GitHub URL for one-command clone + auto-demo
-
-**Output Bundle (`--out`):**
-`video.mp4` (`-14 LUFS` mastered) · `video.webm` · `thumbnail.png` · `preview.png` · `captions.srt` · `script.txt` · `POSTING.md` (with YouTube chapters) · `player.html` · `embed.html` · `eval.json` · `eval/frame-*.png`
+Run it with `npm run video -- run spec.json --out vidsmith-output/acme`.
 
 </details>
 
@@ -239,28 +316,92 @@ Then just ask your agent:
 
 ## Web Studio
 
-Run the local site to use the landing page and browser studio (script writing, voice preview, captions, canvas export, and CLI-ready spec download):
+Vidsmith also ships a browser studio for planning, previewing, and exporting a CLI-ready spec without installing the engine:
 
 ```bash
 npm install
-npm run dev              # http://localhost:5173
+npm run dev
+# http://localhost:5173            landing page
+# http://localhost:5173/?studio=1  open the studio directly
 ```
 
-Open `http://localhost:5173/?studio=1` to jump straight into the studio. The browser studio is local-only and never uploads your script; AI provider keys stay in `localStorage` and are sent directly from your browser to the provider you choose. Fonts are self-hosted in `public/fonts/` (see credits there).
+The studio has four tabs:
+
+- **Create** — idea brief, script generation, hook selection, and scene editing
+- **Preview** — live canvas preview with voices, caption styles, and visual themes
+- **Agent** — install the skill and hand the brief to your coding agent
+- **Settings** — optional AI provider keys and defaults, stored only in `localStorage`
+
+The studio is local-only: scripts and keys never leave your browser, and AI calls go directly to the provider you configure. Build a production bundle with `npm run build`.
+
+---
+
+## Use with your coding agent
+
+Install the `vidsmith-video` skill once and your coding agent can plan, write, and render videos for your repos:
+
+```powershell
+# Windows
+.\skill\install.ps1
+```
+
+```bash
+# macOS / Linux
+./skill/install.sh all
+```
+
+Then ask:
+
+> Use vidsmith-video: make a 45 second portrait launch video about "5 terminal shortcuts that save hours", Indian female voice, editorial light theme, for YouTube Shorts.
+
+---
 
 ## Development
 
 ```bash
-npm test                 # 22 unit tests (node:test)
-npx tsc -b               # typecheck web studio
-npm run lint             # lint engine + web
-npm run build            # production build of the web studio
+npm test          # engine unit + sync tests (22 tests)
+npx tsc -b        # typecheck the web studio
+npm run lint      # oxlint
+npm run build     # production build of the web studio
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the module layout and pipeline data flow.
+The source of truth for the engine lives in `engine/`. `release/vidsmith-skill-engine/` is the distributable copy and is kept byte-identical for source files by a test. Skill text in `skill/vidsmith-video/SKILL.md` is mirrored to `.opencode/skills/vidsmith-video/` and the release bundle.
+
+### Reproducing the demo
+
+The README video is built by the project itself:
+
+```bash
+npm run video -- run docs/demo/spec.json --out vidsmith-output/vidsmith-demo
+cp vidsmith-output/vidsmith-demo/video.mp4 public/demo/vidsmith-demo.mp4
+cp vidsmith-output/vidsmith-demo/thumbnail.png public/demo/poster.png
+```
 
 ---
 
+## Contributing
+
+Contributions are welcome — new visual cards, voices, caption styles, docs, and bug reports all help.
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and pull request expectations.
+- Pick an issue labeled `good first issue` or open a feature request.
+- Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+- Report security issues privately as described in [SECURITY.md](SECURITY.md).
+
 ## License
 
-MIT
+[MIT](LICENSE) © Tanush Bhootra
+
+---
+
+<div align="center">
+
+**If Vidsmith saves you an afternoon, give it a star — it helps other developers find the project.**
+
+[![Star on GitHub](https://img.shields.io/badge/⭐%20Star%20on%20GitHub-tanushbhootra576%2Fvidsmith-ff5a2a?style=for-the-badge&logo=github&logoColor=white)](https://github.com/tanushbhootra576/vidsmith/stargazers)
+&nbsp;
+[![Fork](https://img.shields.io/badge/Fork%20the%20repo-0d0d12?style=for-the-badge&logo=github&logoColor=white)](https://github.com/tanushbhootra576/vidsmith/fork)
+&nbsp;
+[![Open an issue](https://img.shields.io/badge/Open%20an%20issue-d9f76a?style=for-the-badge&logo=github&logoColor=0d0d12)](https://github.com/tanushbhootra576/vidsmith/issues/new/choose)
+
+</div>

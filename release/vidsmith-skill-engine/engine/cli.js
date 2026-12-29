@@ -707,7 +707,7 @@ async function main() {
   console.log(`Vidsmith CLI engine (terminal-only, zero dashboard)
 
 Usage:
-  node cli.js create [--idea "..."] [--format portrait|landscape|square] [--accent in|us|uk] [--gender male|female] [--voice priya] [--theme editorial-light|clean-dark|warm-paper|forest-ink|slate-blue|none] [--frame clean|none|minimal|browser] [--bg solid|subtle-gradient|none] [--yes] [--all-formats] [--out DIR]
+  node cli.js create [--idea "..."] [--format 16:9|9:16|1:1|landscape|portrait|square] [--accent in|us|uk] [--gender male|female] [--voice priya] [--theme editorial-light|clean-dark|warm-paper|forest-ink|slate-blue|custom|none] [--frame clean|none|minimal|browser] [--bg solid|subtle-gradient|none] [--yes] [--all-formats] [--out DIR]
   node cli.js demo (--url http://localhost:5173 | --repo <github-url>) [--cmd "npm run dev"] [--install] [--idea "..."] [--mode launch|hackathon|tutorial|walkthrough] [--format 16:9] [--all-formats] [--cwd DIR] [--out DIR]
   node cli.js run spec.json [--out DIR] [--all-formats]
   node cli.js eval <output-dir>
@@ -722,10 +722,11 @@ Render flags (create/demo/run):
   --quality 720p|1080p      output resolution
   --fps 30|60               frame rate
   --bpm 120 --snap-beat     music tempo and beat-snapped scene timing
-  --music off|subtle|lofi|cinematic  procedural music bed
+  --music off|ambient|beat  procedural music bed
   --musicTrack FILE         custom audio track
   --logo FILE               watermark image
   --voiceover auto|edge|piper|kokoro|sapi|elevenlabs|off
+                            voice backend (default: auto)
   --captionStyle bold|clean|neon|minimal|none
   --displayUrl TEXT         browser chrome address shown in demo scenes
   --cwd DIR                 working directory for --cmd and capture steps

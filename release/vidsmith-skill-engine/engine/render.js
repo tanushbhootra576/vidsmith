@@ -262,9 +262,10 @@ function drawCaption(chunkStr, activeWordIdx, theme, isLandscape){
   var words = chunkStr.split(/\\s+/).filter(Boolean);
   if (!words.length) return;
   var baseSize = Math.round(isLandscape ? CFG.H * 0.038 : CFG.W * 0.038);
+  var weight = CFG.captionStyle === 'bold' ? '800' : '600';
   ctx.save();
-  ctx.font = '600 ' + baseSize + 'px "Segoe UI", system-ui, sans-serif';
-  var spaceW = ctx.measureText(' ').width * 1.1;
+  ctx.font = weight + ' ' + baseSize + 'px "Segoe UI", system-ui, sans-serif';
+  var spaceW = ctx.measureText(' ').width * 1.15;
   var widths = words.map(function(w){ return ctx.measureText(w).width; });
   var totalW = widths.reduce(function(a,b){ return a + b; }, 0) + spaceW * Math.max(0, words.length - 1);
   var padX = baseSize * 0.7;
@@ -284,7 +285,6 @@ function drawCaption(chunkStr, activeWordIdx, theme, isLandscape){
     ctx.shadowBlur = 16;
   } else {
     // bold
-    ctx.font = '800 ' + baseSize + 'px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = 'rgba(14, 14, 18, 0.88)';
     rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, 10);
     ctx.fill();

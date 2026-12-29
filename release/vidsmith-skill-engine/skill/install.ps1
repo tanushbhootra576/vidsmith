@@ -49,7 +49,7 @@ if (Test-Path $EngineSrc) {
     Push-Location $engineDest
     npm install | Out-Null
     Write-Host "  Trying Chromium download (falls back to Edge/Chrome if offline)..."
-    npx playwright install chromium 2>$null | Out-Null
+    .\node_modules\.bin\playwright.cmd install chromium 2>$null | Out-Null
     Pop-Location
   }
 }

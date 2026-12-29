@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Install engine dependencies
+        run: npm ci
+        working-directory: engine
+
+      - name: Engine tests
+        run: npm test
+
+      - name: Typecheck
+        run: npx tsc -b
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build web studio
+        run: npm run build
+
+  engine-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install engine dependencies
+        run: npm ci
+        working-directory: engine
+
+      - name: Script and pitch smoke test
+        run: |
+          node engine/cli.js pitch --idea "CI smoke test" > /dev/null
+          node -e "import('./engine/brain.js').then(m => { const s = m.generateScript({ idea: 'CI smoke test', lengthSec: 30 }); if (!s.scenes || s.scenes.length < 3) process.exit(1); console.log('scenes:', s.scenes.length) })"

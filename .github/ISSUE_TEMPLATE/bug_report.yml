@@ -1,0 +1,40 @@
+name: Bug report
+description: Something broke or rendered incorrectly
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Command or spec to reproduce
+      description: Paste the exact CLI command, spec JSON, or Studio steps.
+      render: bash
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Vidsmith version or commit
+      placeholder: "1.1.0 / main @ abc1234"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Node version
+      placeholder: "Windows 11, Node 22"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, screenshots, or eval.json
+      description: Include any error output and, for render issues, attach eval.json or a frame.
+    validations:
+      required: false

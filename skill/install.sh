@@ -7,10 +7,18 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
 
 copy_skill() {
-  mkdir -p "$1"
-  rm -rf "$1/vidsmith-video"
-  cp -R "$HERE/vidsmith-video" "$1/vidsmith-video"
-  echo "  skill -> $1/vidsmith-video"
+  local base="$1"
+  if [ -z "$base" ] || [ "$base" = "/" ]; then
+    echo "Refusing unsafe destination: '$base'" >&2
+    exit 1
+  fi
+  mkdir -p "$base"
+  local dest="$base/vidsmith-video"
+  if [ -d "$dest" ]; then
+    rm -r "$dest"
+  fi
+  cp -R "$HERE/vidsmith-video" "$dest"
+  echo "  skill -> $dest"
 }
 
 echo "Installing Vidsmith Video skill..."
@@ -34,7 +42,7 @@ if [ -d "$REPO/engine" ]; then
   echo "  engine -> $DEST"
   if [ ! -d "$DEST/node_modules" ]; then
     echo "  Installing engine deps (one time)..."
-    (cd "$DEST" && npm install >/dev/null && (npx playwright install chromium >/dev/null 2>&1 || true))
+    (cd "$DEST" && npm install >/dev/null && (./node_modules/.bin/playwright install chromium >/dev/null 2>&1 || true))
   fi
 fi
 

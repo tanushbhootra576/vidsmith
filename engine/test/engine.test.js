@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import {
   buildChapters, buildSrt, fixScript, generateDirections, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat,
 } from '../brain.js'
-import { detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, wavDuration } from '../voice.js'
+import { detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, realignCueText, wavDuration } from '../voice.js'
 import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
 import { inspectRepoForSpec, loadDataUri, parseArgs } from '../cli.js'
 import { buildReviewHtml } from '../review.js'
@@ -31,7 +31,7 @@ test('resolveVoice selects Indian, US, and UK male/female voices', () => {
 })
 
 test('generateScript produces distinct, clean scenes across modes', () => {
-  const base = { idea: 'SuperRAG Demo', audience: 'developers', goal: 'Try it', lengthSec: 45, isDemo: true }
+  const base = { idea: 'AcmeAPI Demo', audience: 'developers', goal: 'Try it', lengthSec: 45, isDemo: true }
   for (const mode of ['launch', 'hackathon', 'tutorial', 'walkthrough']) {
     const scenes = generateScript({ ...base, mode })
     assert.ok(scenes.length >= 4, `Expected >=4 scenes for mode=${mode}`)
@@ -72,8 +72,19 @@ test('normalizeFormat and slugify handle aliases safely', () => {
 })
 
 test('voice helpers normalize text and measure WAV/MP3 buffers', () => {
-  assert.equal(normalizeSpokenText('TheSuperRAG — fast'), 'The Super Rag, fast')
-  assert.equal(normalizeSpokenText('SuperRAG rocks'), 'Super Rag rocks')
+  assert.equal(normalizeSpokenText('TheAcmeAPI — fast'), 'The Acme Api, fast')
+  assert.equal(normalizeSpokenText('AcmeAPI rocks'), 'Acme Api rocks')
+
+  const cues = realignCueText(
+    [
+      { start: 0.05, end: 2.5, text: 'Free, Mit licensed, and built in the open.' },
+      { start: 2.5, end: 6.2, text: 'Star Vidsmith on Git Hub, and make your next video in one command.' },
+    ],
+    'Free, MIT licensed, and built in the open. Star Vidsmith on GitHub, and make your next video in one command.',
+  )
+  assert.equal(cues[0].text, 'Free, MIT licensed, and built in the open.')
+  assert.equal(cues[1].text, 'Star Vidsmith on GitHub, and make your next video in one command.')
+  assert.equal(cues[1].start, 2.5)
 
   assert.equal(wavDuration(Buffer.alloc(10)), 0)
   const wav = Buffer.alloc(44 + 32000)
@@ -160,7 +171,7 @@ test('auditContinuity flags flash/empty boundary scenes', () => {
 })
 
 test('generateDirections returns 3 distinct creative video directions', () => {
-  const dirs = generateDirections({ idea: 'TheSuperRAG' })
+  const dirs = generateDirections({ idea: 'TheAcmeAPI' })
   assert.equal(dirs.length, 3)
   assert.equal(new Set(dirs.map((d) => d.mode)).size, 3)
   assert.ok(dirs.every((d) => d.hook && d.outline && d.transition))
