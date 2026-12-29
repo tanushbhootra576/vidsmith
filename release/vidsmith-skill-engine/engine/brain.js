@@ -337,17 +337,24 @@ export function buildChapters(scenes, rate = 1, durations = []) {
   }).join('\n')
 }
 
-export function buildSrt(scenes, rate = 1, durations = []) {
+export function buildSrt(scenes, rate = 1, durations = [], clips = []) {
   let offset = 0
   const lines = []
   let idx = 1
   scenes.forEach((s, si) => {
     const dur = durations[si] || estimateSeconds(s.text, rate)
-    const chunks = chunkText(s.text, 3)
-    const per = dur / Math.max(1, chunks.length)
-    chunks.forEach((c, i) => {
-      lines.push(`${idx++}\n${srtTime(offset + i * per)} --> ${srtTime(offset + (i + 1) * per)}\n${c.toUpperCase()}\n`)
-    })
+    const cues = clips[si]?.cues
+    if (Array.isArray(cues) && cues.length > 0) {
+      for (const cue of cues) {
+        lines.push(`${idx++}\n${srtTime(offset + cue.start)} --> ${srtTime(offset + cue.end)}\n${cue.text}\n`)
+      }
+    } else {
+      const chunks = chunkText(s.text, 3)
+      const per = dur / Math.max(1, chunks.length)
+      chunks.forEach((c, i) => {
+        lines.push(`${idx++}\n${srtTime(offset + i * per)} --> ${srtTime(offset + (i + 1) * per)}\n${c.toUpperCase()}\n`)
+      })
+    }
     offset += dur
   })
   return lines.join('\n')

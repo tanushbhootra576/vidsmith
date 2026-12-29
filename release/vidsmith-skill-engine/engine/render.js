@@ -89,7 +89,7 @@ function pageHtml({
     screenStartOffset,
     logoDataUrl,
     musicTrack,
-    clips: clips.map((c) => ({ offset: c.offset, duration: c.duration || 0, b64: c.b64, mime: c.mime })),
+    clips: clips.map((c) => ({ offset: c.offset, duration: c.duration || 0, cues: c.cues || [], b64: c.b64, mime: c.mime })),
   }).replace(/</g, '\\u003c')
 
   return `<!doctype html><html><head><meta charset="utf-8">
@@ -176,6 +176,26 @@ function decodeB64(actx, b64){
   var bin = atob(b64); var bytes = new Uint8Array(bin.length);
   for (var i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
   return actx.decodeAudioData(bytes.buffer.slice(0));
+}
+
+function activeCueFor(sceneIdx, local, dur, text, maxWords){
+  var cues = (CFG.clips[sceneIdx] && CFG.clips[sceneIdx].cues) ? CFG.clips[sceneIdx].cues : [];
+  if (cues.length > 0) {
+    var cue = cues.find(function(c){ return local >= c.start && local <= c.end; }) || cues[cues.length - 1];
+    if (local < cues[0].start) cue = cues[0];
+    var words = String(cue.text || '').split(/\\s+/).filter(Boolean);
+    var cDur = Math.max(0.05, cue.end - cue.start);
+    var rel = Math.max(0, Math.min(1, (local - cue.start) / cDur));
+    var wIdx = Math.min(words.length - 1, Math.floor(rel * words.length));
+    return { text: cue.text, wIdx: wIdx };
+  }
+  var ch = chunks(text, maxWords);
+  var per = dur / Math.max(1, ch.length);
+  var cIdx = Math.min(ch.length - 1, Math.floor(local / per));
+  var chunkText = String(ch[cIdx] || '');
+  var cWords = chunkText.split(/\\s+/).filter(Boolean);
+  var wIdx = Math.min(cWords.length - 1, Math.floor(((local - cIdx * per) / Math.max(0.05, per)) * cWords.length));
+  return { text: chunkText, wIdx: wIdx };
 }
 
 function drawCaption(chunkStr, activeWordIdx, theme, isLandscape){
@@ -681,13 +701,8 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   ctx.restore();
 
   // Bottom clean caption
-  var ch = chunks(active.text, 5);
-  var per = dur / Math.max(1, ch.length);
-  var cIdx = Math.min(ch.length - 1, Math.floor(local / per));
-  var chunkText = String(ch[cIdx] || '');
-  var cWords = chunkText.split(/\\s+/).filter(Boolean);
-  var wIdx = Math.min(cWords.length - 1, Math.floor(((local - cIdx * per) / Math.max(0.05, per)) * cWords.length));
-  drawCaption(chunkText, wIdx, theme, isLand);
+  var cap = activeCueFor(idx, local, dur, active.text, 5);
+  drawCaption(cap.text, cap.wIdx, theme, isLand);
 
   // Subtle top progress hairline
   ctx.fillStyle = 'rgba(0,0,0,0.08)';
@@ -801,14 +816,8 @@ function drawDemoCard(active, idx, local, dur, elapsed){
       ctx.restore();
     }
 
-    var ch = chunks(active.text, isLand ? 5 : 4);
-    var per = dur / Math.max(1, ch.length);
-    var cIdx = Math.min(ch.length - 1, Math.floor(local / per));
-    var chunkText = String(ch[cIdx] || '');
-    var cWords = chunkText.split(/\\s+/).filter(Boolean);
-    var localInChunk = local - cIdx * per;
-    var wIdx = Math.min(cWords.length - 1, Math.floor((localInChunk / Math.max(0.05, per)) * cWords.length));
-    drawCaption(chunkText, wIdx, theme, isLand);
+    var capD = activeCueFor(idx, local, dur, active.text, isLand ? 5 : 4);
+    drawCaption(capD.text, capD.wIdx, theme, isLand);
   }
 
   if (CFG.frame !== 'none') {

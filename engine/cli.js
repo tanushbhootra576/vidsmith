@@ -277,7 +277,7 @@ async function buildOutputs(spec, outDir) {
   const srtPath = join(outDir, 'captions.srt')
   await writeFile(join(outDir, 'script.txt'), scriptTxt)
   await writeFile(join(outDir, 'plan.md'), planMd)
-  await writeFile(srtPath, buildSrt(scenes, rate, voiceDurations))
+  await writeFile(srtPath, buildSrt(scenes, rate, voiceDurations, voiceClips))
   await writeFile(join(outDir, 'project.json'), JSON.stringify({
     spec: {
       ...brief,

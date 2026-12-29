@@ -31,3 +31,12 @@
 - [x] **Task 13: BPM beat-snapping (`snapToBeat`) & beat-locked Web Audio score (`huashu-motion` inspiration)**
 - [x] **Task 14: Continuous `zoom-morph` / `pan-slide` transitions, carried motif & boundary continuity check (`onetake` inspiration)**
 - [x] **Task 15: 3-direction creative pitch generator (`generateDirections` + `cli.js pitch`) (`brag` inspiration)**
+
+## Vidsmith Advanced Platform Upgrades
+
+- [x] **Task 16: Exact word-level caption sync (`edge-tts --write-subtitles` WebVTT cue parser)**
+- [ ] **Task 17: Offline neural TTS adapter (`piper` / `kokoro` fallback before SAPI)**
+- [ ] **Task 18: Live CLI / backend execution capture (`captureTerminalCommands`)**
+- [ ] **Task 19: Segment-level hash caching (`engine/cache.js` + `voice.js`)**
+- [ ] **Task 20: Multi-format batch export (`--all-formats`) & `--repo` auto-demo**
+- [ ] **Task 21: Interactive click-to-edit review mode (`vidsmith review <out-dir>`)**

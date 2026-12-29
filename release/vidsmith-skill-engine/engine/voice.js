@@ -108,6 +108,33 @@ export function normalizeSpokenText(text) {
     .trim()
 }
 
+export function parseVttCues(vttText) {
+  const lines = String(vttText || '').replace(/\r/g, '').split('\n')
+  const cues = []
+  const toSec = (ts) => {
+    const parts = ts.trim().replace(',', '.').split(':').map(Number)
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    if (parts.length === 2) return parts[0] * 60 + parts[1]
+    return 0
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(\d{1,2}:?\d{2}:\d{2}[.,]\d{3})\s+-->\s+(\d{1,2}:?\d{2}:\d{2}[.,]\d{3})/)
+    if (!m) continue
+    const start = toSec(m[1])
+    const end = toSec(m[2])
+    const textLines = []
+    let j = i + 1
+    while (j < lines.length && lines[j].trim() !== '') {
+      textLines.push(lines[j].trim())
+      j++
+    }
+    const text = textLines.join(' ').replace(/<[^>]+>/g, '').trim()
+    if (text && end > start) cues.push({ start, end, text })
+    i = j
+  }
+  return cues
+}
+
 async function edgeTtsClips(scenes, voice, offsets, dir, runner) {
   const cfg = voice.edgeVoice
     ? { name: voice.edgeVoice, rate: voice.edgeRate || '+0%', pitch: voice.edgePitch || '+0Hz' }
@@ -115,7 +142,9 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner) {
   const clips = []
   for (let i = 0; i < scenes.length; i++) {
     const file = `scene-${i + 1}.mp3`
+    const vttFile = `scene-${i + 1}.vtt`
     const outPath = join(dir, file)
+    const vttPath = join(dir, vttFile)
     const spoken = normalizeSpokenText(scenes[i].text)
     let lastErr
     const voiceCandidates = [cfg.name, ...(voice.gender === 'Male' ? ['en-US-AndrewMultilingualNeural'] : ['en-IN-NeerjaExpressiveNeural', 'en-US-AvaMultilingualNeural'])]
@@ -123,7 +152,7 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner) {
       const vArgs = [...runner.baseArgs, '--voice', vName]
       if (cfg.rate && cfg.rate !== '+0%') vArgs.push(`--rate=${cfg.rate}`)
       if (cfg.pitch && cfg.pitch !== '+0Hz') vArgs.push(`--pitch=${cfg.pitch}`)
-      vArgs.push('--text', spoken, '--write-media', outPath)
+      vArgs.push('--text', spoken, '--write-media', outPath, '--write-subtitles', vttPath)
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           await run(runner.cmd, vArgs, 20000)
@@ -140,7 +169,9 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner) {
     await new Promise((r) => setTimeout(r, 900))
 
     const buf = await readFile(outPath)
-    clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/mpeg', file })
+    const vttRaw = await readFile(vttPath, 'utf8').catch(() => '')
+    const cues = parseVttCues(vttRaw)
+    clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/mpeg', file, cues })
   }
   return { clips, note: `edge-tts neural voice "${cfg.name}" (${voice.gender}, ${voice.accentLabel || voice.label})`, log: '' }
 }
