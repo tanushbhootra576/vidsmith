@@ -10,6 +10,7 @@ import {
 import { detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, wavDuration } from '../voice.js'
 import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
 import { inspectRepoForSpec, loadDataUri, parseArgs } from '../cli.js'
+import { buildReviewHtml } from '../review.js'
 import { captureTerminalCommands } from '../capture.js'
 import { getCachedVoice, hashSceneKey, saveCachedVoice } from '../cache.js'
 import { LOUDNORM_FILTER, hasAudioStream } from '../edit.js'
@@ -227,6 +228,13 @@ test('inspectRepoForSpec detects Vite/Next dev script and metadata', async () =>
   }
 })
 
+test('buildReviewHtml renders timeline editor for project scenes', () => {
+  const html = buildReviewHtml({ spec: { idea: 'Demo Review' }, scenes: [{ role: 'Hook', text: 'First scene line' }] }, 'video.mp4')
+  assert.match(html, /Demo Review/)
+  assert.match(html, /src="video\.mp4"/)
+  assert.match(html, /Save review-spec\.json/)
+})
+
 test('skill and release engine copies stay synchronized with source', async () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
   const skillMain = await readFile(join(root, 'skill', 'vidsmith-video', 'SKILL.md'), 'utf8')
@@ -235,7 +243,7 @@ test('skill and release engine copies stay synchronized with source', async () =
   assert.equal(skillOpenCode, skillMain)
   assert.equal(skillRelease, skillMain)
 
-  const engineFiles = ['cli.js', 'brain.js', 'cache.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'edit.js', 'eval.js', 'package.json']
+  const engineFiles = ['cli.js', 'brain.js', 'cache.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'review.js', 'edit.js', 'eval.js', 'package.json']
   for (const file of engineFiles) {
     const src = await readFile(join(root, 'engine', file), 'utf8')
     const rel = await readFile(join(root, 'release', 'vidsmith-skill-engine', 'engine', file), 'utf8')

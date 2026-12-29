@@ -39,4 +39,4 @@
 - [x] **Task 18: Live CLI / backend execution capture (`captureTerminalCommands`)**
 - [x] **Task 19: Segment-level hash caching (`engine/cache.js` + `voice.js`)**
 - [x] **Task 20: Multi-format batch export (`--all-formats`) & `--repo` auto-demo**
-- [ ] **Task 21: Interactive click-to-edit review mode (`vidsmith review <out-dir>`)**
+- [x] **Task 21: Interactive click-to-edit review mode (`vidsmith review <out-dir>`)**

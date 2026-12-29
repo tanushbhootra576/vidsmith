@@ -19,6 +19,7 @@ import { captureApp, captureTerminalCommands } from './capture.js'
 import { editVideo, hasFfmpeg } from './edit.js'
 import { evaluateOutput } from './eval.js'
 import { renderVideo, renderVideoDeterministic } from './render.js'
+import { startReviewServer } from './review.js'
 import { generateClips } from './voice.js'
 
 let rl = null
@@ -492,6 +493,14 @@ async function main() {
       console.log(`   ${icon} ${c.name.padEnd(24)} ${c.detail}`)
     }
     if (!res.passed) process.exit(1)
+    return
+  }
+
+  if (cmd === 'review') {
+    if (!positional) { console.error('Usage: node cli.js review <output-dir>'); closeRl(); process.exit(1) }
+    closeRl()
+    const srv = await startReviewServer(resolve(positional))
+    console.log(`🎬 Vidsmith Review Studio running at ${srv.url} (Ctrl+C to stop)`)
     return
   }
 
