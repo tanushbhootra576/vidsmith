@@ -11,8 +11,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/tanushbhootra576/vidsmith.git"
+    "url": "git+https://github.com/tanushbhootra576/vidsmith.git"
   },
+  "files": [
+    "engine/",
+    "skill/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -27,7 +34,7 @@
     "agent-skill"
   ],
   "bin": {
-    "vidsmith": "./engine/cli.js"
+    "vidsmith": "engine/cli.js"
   },
   "scripts": {
     "video": "node engine/cli.js",
