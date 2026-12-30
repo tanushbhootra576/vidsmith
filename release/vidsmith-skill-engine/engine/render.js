@@ -1271,7 +1271,7 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h, opts){
     if (!bItems.length || !aItems.length) {
       vt = 'text-mask';
     } else {
-      var split = easeInOut(Math.min(1, local / Math.max(0.8, dur * 0.5)));
+      var split = easeInOut(Math.min(1, local / Math.max(0.55, Math.min(0.9, dur * 0.3))));
       var divX = x + w * (0.82 - 0.32 * split);
       var leftFill = isDarkColor(theme.bg) ? '#23232a' : '#e7e2d8';
       var leftInk = isDarkColor(leftFill) ? '#f4f4f5' : '#111111';
@@ -1304,6 +1304,8 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h, opts){
       ctx.beginPath(); ctx.rect(divX, y, Math.max(0, x + w - divX), h); ctx.clip();
       ctx.fillStyle = accent;
       ctx.fillRect(divX, y, x + w - divX, h);
+      var rightReveal = Math.min(1, Math.max(0, (split - 0.86) / 0.14));
+      ctx.globalAlpha = rightReveal;
       ctx.fillStyle = rightInk;
       ctx.font = fontStr(20, D.displayWeight || 800, 'display');
       ctx.textAlign = 'left';
@@ -2141,17 +2143,18 @@ function drawAt(elapsed){
         var cardH = isLand ? Math.min(CFG.H * 0.58, CFG.H - topY - 96) : CFG.H * 0.46;
         if (hasHeader) {
           ctx.textAlign = 'center';
-          ctx.fillStyle = accent;
-          ctx.font = fontStr(Math.max(14, Math.round(CFG.H * 0.02)), 700, 'mono');
-          ctx.fillText(String(active.step || active.eyebrow || active.role || '').toUpperCase(), CFG.W / 2, topY - 48);
-          ctx.fillStyle = theme.fg;
           var headerSize = Math.max(36, Math.round(isLand ? CFG.H * 0.067 : CFG.W * 0.055));
           var headerFit = fitLines(ctx, String(active.headline), CFG.W * 0.88, {
             size: headerSize, minSize: 14, maxLines: 1, maxH: headerSize * 1.3,
             weight: D.displayWeight || 800, kind: 'display', lineHeight: 1.16,
           });
+          var headBaseline = topY - 16;
+          ctx.fillStyle = accent;
+          ctx.font = fontStr(Math.max(14, Math.round(CFG.H * 0.02)), 700, 'mono');
+          ctx.fillText(String(active.step || active.eyebrow || active.role || '').toUpperCase(), CFG.W / 2, headBaseline - headerFit.size - 18);
+          ctx.fillStyle = theme.fg;
           ctx.font = fontStr(headerFit.size, D.displayWeight || 800, 'display');
-          ctx.fillText(headerFit.lines.join(' '), CFG.W / 2, topY - 12);
+          ctx.fillText(headerFit.lines.join(' '), CFG.W / 2, headBaseline);
         } else if (active.step || active.eyebrow || active.role) {
           ctx.textAlign = 'center';
           ctx.fillStyle = accent;
