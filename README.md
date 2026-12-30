@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="site/public/logo.svg" alt="Vidsmith" height="64" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/public/logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="site/public/logo.svg" />
+  <img src="site/public/logo.svg" alt="Vidsmith" height="64" />
+</picture>
 
 # Vidsmith
 

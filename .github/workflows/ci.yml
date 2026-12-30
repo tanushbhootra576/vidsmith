@@ -61,4 +61,4 @@ jobs:
       - name: Script and pitch smoke test
         run: |
           node engine/cli.js pitch --idea "CI smoke test" > /dev/null
-          node -e "import('./engine/brain.js').then(m => { const s = m.generateScript({ idea: 'CI smoke test', lengthSec: 30 }); if (!s.scenes || s.scenes.length < 3) process.exit(1); console.log('scenes:', s.scenes.length) })"
+          node -e "import('./engine/brain.js').then(m => { const s = m.generateScript({ idea: 'CI smoke test', lengthSec: 30 }); if (!Array.isArray(s) || s.length < 3) process.exit(1); console.log('scenes:', s.length) })"
