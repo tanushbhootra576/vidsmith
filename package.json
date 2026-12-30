@@ -15,6 +15,7 @@
   },
   "files": [
     "engine/",
+    "!engine/node_modules/**",
     "skill/",
     "README.md",
     "LICENSE",
