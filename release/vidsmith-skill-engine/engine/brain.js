@@ -1,5 +1,7 @@
 // Vidsmith brain — offline script engine (CLI port of the web studio logic).
 // No API keys needed. Structure mirrors src/lib/viral.ts so results match the web app.
+import { VIDEO_TYPES, getVideoType } from './types/index.js'
+import { enforceTransitionCap } from './motion.js'
 
 export const THEMES = [
   { id: 'editorial-light', name: 'Editorial Light', bg: '#f6f5f0', fg: '#161614', accent: '#1d4ed8', muted: '#6b6a64', surface: '#ffffff', border: 'rgba(22,22,20,0.12)' },
@@ -67,6 +69,17 @@ export function uid() { return Math.random().toString(36).slice(2, 10) }
 export function estimateSeconds(text, rate = 1) {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean).length
   return Math.max(1.2, (words / 150) * 60 / Math.max(0.5, rate))
+}
+function shortHeadline(text, maxWords = 6) {
+  const cleaned = String(text || '').replace(/\s+/g, ' ').trim()
+  const firstClause = cleaned.split(/[.!?]+/)[0] || cleaned
+  const words = firstClause.split(/\s+/).filter(Boolean)
+  const slice = words.slice(0, Math.min(maxWords, words.length))
+  const dangling = new Set(['a', 'an', 'the', 'in', 'on', 'at', 'by', 'for', 'to', 'of', 'or', 'and', 'with', 'from', 'as'])
+  while (slice.length > 2 && dangling.has(slice[slice.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) {
+    slice.pop()
+  }
+  return slice.join(' ').replace(/[,:;—-]+$/, '').trim()
 }
 const topicOf = (idea) => {
   const t = String(idea || '').trim().replace(/\s+/g, ' ')
@@ -161,6 +174,476 @@ function hashPick(str, n) {
   return h % n
 }
 
+const VISUAL_SEQUENCES = [
+  ['text-mask', 'compare', 'diagram', 'stat', 'checklist', 'terminal'],
+  ['checklist', 'diagram', 'compare', 'text-mask', 'stat', 'terminal'],
+  ['terminal', 'compare', 'stat', 'diagram', 'checklist', 'text-mask'],
+]
+
+function extractConceptNodes(text, idea) {
+  const stop = new Set(['about', 'after', 'before', 'could', 'every', 'first', 'found', 'other', 'should', 'their', 'there', 'these', 'those', 'through', 'under', 'where', 'which', 'while', 'would', 'without', 'around', 'using', 'into', 'from', 'with', 'that', 'this', 'your', 'just', 'more', 'most', 'then', 'than', 'when', 'what', 'here', 'work', 'works', 'make', 'makes'])
+  const raw = `${text || ''} ${idea || ''}`
+    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 4 && !stop.has(w.toLowerCase()))
+  const uniq = []
+  for (const w of raw) {
+    const label = w.charAt(0).toUpperCase() + w.slice(1)
+    if (!uniq.some((u) => u.toLowerCase() === label.toLowerCase())) uniq.push(label)
+    if (uniq.length >= 4) break
+  }
+  while (uniq.length < 4 && uniq.length >= 3) uniq.push('Output')
+  return uniq
+}
+
+export const SHOT_TYPES = [
+  'full-bleed-ui',
+  'zoom-to-element',
+  'cursor-follow',
+  'kinetic-headline',
+  'split',
+  'device-frame',
+  'terminal',
+  'compare',
+  'diagram',
+  'stat',
+  'checklist',
+  'page-hero',
+  'page-scroll',
+  'page-zoom',
+  'page-pan',
+]
+
+export const EVIDENCE_KINDS = ['repo-file', 'captured-screen', 'user-input', 'terminal-output', 'page-section']
+
+const PLACEHOLDER_RE = /\b(Vector DB|Manual setup & guesswork|Automated & repeatable|Verified on first run|Scanning environment and policies|Zero manual stitching)\b/i
+
+function defaultShotForScene(sc, i, brief = {}) {
+  if (sc.shot && SHOT_TYPES.includes(sc.shot)) return sc.shot
+  if (sc.visualType === 'terminal' || (Array.isArray(sc.terminalLines) && sc.terminalLines.length)) return 'terminal'
+  if (sc.visualType === 'compare' && (Array.isArray(sc.beforeItems) || sc.compare)) return 'compare'
+  if (sc.visualType === 'diagram' && Array.isArray(sc.nodes) && sc.nodes.length >= 3) return 'diagram'
+  if (sc.visualType === 'stat' && sc.stat) return 'stat'
+  if (sc.visualType === 'checklist' && Array.isArray(sc.bullets) && sc.bullets.length) return 'checklist'
+  if (brief.isDemo) {
+    const demoShots = ['full-bleed-ui', 'zoom-to-element', 'cursor-follow', 'split', 'device-frame', 'kinetic-headline']
+    return demoShots[i % demoShots.length]
+  }
+  const editorialShots = ['kinetic-headline', 'split', 'device-frame', 'kinetic-headline', 'split', 'kinetic-headline']
+  return editorialShots[i % editorialShots.length]
+}
+
+function defaultEvidenceForScene(sc, brief = {}) {
+  if (sc.evidence && typeof sc.evidence === 'object' && sc.evidence.kind && sc.evidence.source) {
+    return sc.evidence
+  }
+  if (typeof sc.evidence === 'string' && sc.evidence.trim()) {
+    return { kind: 'user-input', source: sc.evidence.trim() }
+  }
+  if (Array.isArray(sc.liveCommands) && sc.liveCommands.length) {
+    return { kind: 'terminal-output', source: String(sc.liveCommands[0]) }
+  }
+  if (brief.url || brief.isDemo) {
+    return { kind: 'captured-screen', source: String(brief.url || brief.displayUrl || 'app-capture') }
+  }
+  if (brief.repoFile) {
+    return { kind: 'repo-file', source: String(brief.repoFile) }
+  }
+  return { kind: 'user-input', source: `brief.idea:${topicOf(brief.idea).slice(0, 40)}` }
+}
+
+function defaultCameraForShot(shot) {
+  switch (shot) {
+    case 'zoom-to-element': return { type: 'zoom-to-element', scale: 1.35, easing: 'easeInOut' }
+    case 'cursor-follow': return { type: 'cursor-follow', scale: 1.25, easing: 'easeInOut' }
+    case 'full-bleed-ui': return { type: 'zoom-in', scale: 1.06, easing: 'easeOut' }
+    case 'device-frame': return { type: 'pan', scale: 1.04, easing: 'easeInOut' }
+    case 'page-hero': return { type: 'zoom-out', scale: 1.06, easing: 'easeOut' }
+    case 'page-scroll': return { type: 'scroll', scale: 1.02, easing: 'easeInOut' }
+    case 'page-zoom': return { type: 'zoom-in', scale: 1.12, easing: 'easeInOut' }
+    case 'page-pan': return { type: 'pan', scale: 1.08, easing: 'easeInOut' }
+    default: return { type: 'static', scale: 1.0, easing: 'easeOut' }
+  }
+}
+
+export function enrichScenesWithVisuals(scenes, brief = {}) {
+  const t = topicOf(brief.idea || 'Vidsmith')
+  const seq = VISUAL_SEQUENCES[hashPick(t, VISUAL_SEQUENCES.length)]
+  const layouts = ['center', 'split-left', 'split-right', 'center', 'split-left', 'center']
+  return scenes.map((sc, i) => {
+    const next = { ...sc }
+    const narration = String(next.narration || next.text || '').trim()
+    next.narration = narration
+    next.text = narration
+    if (!brief.isDemo && !next.visualType) {
+      next.visualType = seq[i % seq.length]
+    }
+    if (!next.cardLayout) {
+      next.cardLayout = layouts[(i + hashPick(t, 3)) % layouts.length]
+    }
+    if (!next.headline && !next.onScreenText) {
+      next.headline = shortHeadline(narration || t, 6)
+    }
+    next.onScreenText = String(next.onScreenText || next.headline || '').trim()
+    next.headline = next.onScreenText
+
+    const fallbackVisual = ['text-mask', 'kinetic-headline', 'split', 'device-frame'][i % 4]
+    if (next.visualType === 'diagram' && (!Array.isArray(next.nodes) || !next.nodes.length)) {
+      const extracted = extractConceptNodes(narration, t)
+      if (extracted.length >= 3) next.nodes = extracted
+      else next.visualType = fallbackVisual
+    }
+    if (next.visualType === 'compare') {
+      const hasBefore = Array.isArray(next.beforeItems) && next.beforeItems.length > 0
+      const hasAfter = Array.isArray(next.afterItems) && next.afterItems.length > 0
+      const hasPair = next.compare && next.compare.before && next.compare.after
+      if (!hasPair && !(hasBefore && hasAfter)) {
+        next.visualType = fallbackVisual
+      }
+    }
+    if (next.visualType === 'stat' && !next.stat) {
+      const numMatch = String(narration || '').match(/\b(\d+)\b/)
+      if (numMatch) {
+        next.stat = { value: Number(numMatch[1]), suffix: '+', label: next.onScreenText || t }
+      } else {
+        next.visualType = fallbackVisual
+      }
+    }
+    if (next.visualType === 'terminal') {
+      const hasRealTerm = (Array.isArray(next.terminalLines) && next.terminalLines.length > 0)
+        || (Array.isArray(next.commands) && next.commands.length > 0)
+        || (Array.isArray(next.liveCommands) && next.liveCommands.length > 0)
+        || (Array.isArray(next.terminal) && next.terminal.length > 0)
+      if (!hasRealTerm) {
+        next.visualType = fallbackVisual
+      }
+    }
+    if (next.visualType === 'checklist' && (!Array.isArray(next.bullets) || !next.bullets.length)) {
+      next.visualType = fallbackVisual
+    }
+
+    next.goal = String(next.goal || `${next.role || 'Scene'}: ${next.visual || next.onScreenText || t}`).trim()
+    const keepPageShot = Boolean(next.shot && SHOT_TYPES.includes(next.shot) && (next.customImage || String(next.shot).startsWith('page-')))
+    next.shot = keepPageShot ? next.shot : defaultShotForScene(next, i, brief)
+    next.evidence = defaultEvidenceForScene(next, brief)
+    next.camera = next.camera || defaultCameraForShot(next.shot)
+    next.transition = next.transition || (i === 0 ? 'fade' : 'pan-slide')
+    next.duration = Number(next.duration) > 0 ? Number(next.duration) : Number(estimateSeconds(narration, brief.rate || 1).toFixed(2))
+    return next
+  }).map((sc, i, arr) => {
+    if (i > 0 && sc.shot === arr[i - 1].shot) {
+      const pool = sc.customImage
+        ? ['page-scroll', 'page-zoom', 'page-pan', 'page-hero']
+        : brief.isDemo
+          ? ['full-bleed-ui', 'zoom-to-element', 'cursor-follow', 'split', 'device-frame', 'kinetic-headline']
+          : ['kinetic-headline', 'split', 'device-frame']
+      const alt = pool.find((s) => s !== arr[i - 1].shot && (!arr[i + 1] || s !== arr[i + 1].shot)) || pool[(i + 1) % pool.length]
+      return { ...sc, shot: alt, camera: defaultCameraForShot(alt) }
+    }
+    return sc
+  })
+}
+
+export function createStoryboard(brief = {}, scenes = [], opts = {}) {
+  const enriched = enforceTransitionCap(enrichScenesWithVisuals(scenes, brief), 2)
+  return {
+    version: 1,
+    idea: String(brief.idea || '').trim(),
+    mode: String(brief.mode || 'launch').toLowerCase(),
+    format: normalizeFormat(opts.format || brief.format || '16:9'),
+    quality: resolveQuality(opts.quality || brief.quality || '720p'),
+    fps: Number(opts.fps) || 30,
+    voice: String(opts.voice || 'auto'),
+    targetDurationSec: Number(brief.lengthSec) || 45,
+    brand: opts.brand || undefined,
+    scenes: enriched.map((sc, i) => ({
+      id: sc.id || `scene-${i + 1}`,
+      role: sc.role || (i === 0 ? 'Hook' : i === enriched.length - 1 ? 'CTA' : 'Point'),
+      goal: sc.goal,
+      shot: sc.shot,
+      evidence: sc.evidence,
+      onScreenText: sc.onScreenText,
+      narration: sc.narration,
+      camera: sc.camera,
+      transition: sc.transition,
+      duration: sc.duration,
+      visualType: sc.visualType,
+      visual: sc.visual,
+      headline: sc.headline,
+      text: sc.text,
+      themeId: sc.themeId,
+      cardLayout: sc.cardLayout,
+      ...(sc.nodes ? { nodes: sc.nodes } : {}),
+      ...(sc.beforeItems ? { beforeItems: sc.beforeItems } : {}),
+      ...(sc.afterItems ? { afterItems: sc.afterItems } : {}),
+      ...(sc.compare ? { compare: sc.compare } : {}),
+      ...(sc.stat ? { stat: sc.stat } : {}),
+      ...(sc.bullets ? { bullets: sc.bullets } : {}),
+      ...(sc.liveCommands ? { liveCommands: sc.liveCommands } : {}),
+      ...(sc.terminalLines ? { terminalLines: sc.terminalLines } : {}),
+      ...(sc.commands ? { commands: sc.commands } : {}),
+      ...(sc.terminal ? { terminal: sc.terminal } : {}),
+      ...(sc.step ? { step: sc.step } : {}),
+      ...(sc.customImage ? { customImage: sc.customImage } : {}),
+      ...(sc.pageMotion ? { pageMotion: sc.pageMotion } : {}),
+      ...(sc.pageSection ? { pageSection: sc.pageSection } : {}),
+      ...(sc.imageSeed ? { imageSeed: sc.imageSeed } : {}),
+      ...(sc.accentColor ? { accentColor: sc.accentColor } : {}),
+    })),
+  }
+}
+
+export function validateStoryboard(storyboard, opts = {}) {
+  const errors = []
+  const warnings = []
+  if (!storyboard || typeof storyboard !== 'object') {
+    return { valid: false, errors: ['Storyboard must be a JSON object.'], warnings }
+  }
+  const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : []
+  if (!scenes.length) {
+    errors.push('Storyboard has no scenes.')
+    return { valid: false, errors, warnings }
+  }
+  const mode = String(storyboard.mode || opts.mode || '').toLowerCase()
+  const isTerminalAllowed = (sc) => sc.shot === 'terminal' || sc.visualType === 'terminal'
+
+  scenes.forEach((sc, idx) => {
+    const label = `Scene ${idx + 1}`
+    if (!sc.goal || typeof sc.goal !== 'string' || !sc.goal.trim()) {
+      errors.push(`${label}: missing goal.`)
+    }
+    if (!sc.shot || typeof sc.shot !== 'string' || !SHOT_TYPES.includes(sc.shot)) {
+      errors.push(`${label}: invalid or missing shot "${sc.shot || ''}".`)
+    }
+    const ev = sc.evidence
+    const evValid = ev && typeof ev === 'object'
+      ? (EVIDENCE_KINDS.includes(ev.kind) && typeof ev.source === 'string' && ev.source.trim().length > 0)
+      : (typeof ev === 'string' && ev.trim().length > 0)
+    if (!evValid) {
+      errors.push(`${label}: missing evidence citing a repo file, captured screen, terminal output, or user input.`)
+    }
+    const narration = String(sc.narration || sc.text || '').trim()
+    if (!narration) {
+      errors.push(`${label}: missing narration.`)
+    }
+    const onScreen = String(sc.onScreenText || sc.headline || '').trim()
+    if (onScreen === undefined || onScreen === null) {
+      errors.push(`${label}: missing onScreenText.`)
+    } else if (!isTerminalAllowed(sc)) {
+      const wc = onScreen.split(/\s+/).filter(Boolean).length
+      if (wc > 12) warnings.push(`${label}: onScreenText has ${wc} words (max 12 recommended).`)
+    }
+    if (!sc.camera) {
+      errors.push(`${label}: missing camera.`)
+    }
+    if (!sc.transition || typeof sc.transition !== 'string') {
+      errors.push(`${label}: missing transition.`)
+    }
+    if (!(Number(sc.duration) > 0)) {
+      errors.push(`${label}: duration must be > 0.`)
+    }
+
+    const blob = JSON.stringify({
+      onScreenText: onScreen,
+      narration,
+      nodes: sc.nodes,
+      beforeItems: sc.beforeItems,
+      afterItems: sc.afterItems,
+      bullets: sc.bullets,
+      terminalLines: sc.terminalLines,
+    })
+    if (PLACEHOLDER_RE.test(blob)) {
+      errors.push(`${label}: contains placeholder text (${blob.match(PLACEHOLDER_RE)[0]}).`)
+    }
+
+    if (idx > 0 && scenes[idx - 1].shot && sc.shot === scenes[idx - 1].shot && !opts.allowRepeatedShots) {
+      warnings.push(`${label}: repeats shot "${sc.shot}" from Scene ${idx}.`)
+    }
+  })
+
+  if (mode === 'short' && storyboard.format && storyboard.format !== '9:16') {
+    warnings.push(`Short mode expects 9:16 format (got ${storyboard.format}).`)
+  }
+  return { valid: errors.length === 0, errors, warnings }
+}
+
+export function generateCreativeBrief(brief = {}, repoContext = {}) {
+  const t = topicOf(brief.idea)
+  const audText = String(repoContext.audience || brief.audience || 'developers and product builders').trim()
+  const audSource = repoContext.audienceSource || (repoContext.readmePath ? 'README.md' : 'user-spec')
+
+  let extractedPain = ''
+  if (repoContext.readmeText) {
+    const lines = String(repoContext.readmeText).replace(/\r/g, '').split('\n')
+    const whyIdx = lines.findIndex((l) => /^#{1,3}\s*(why|problem|pain|motivation)/i.test(l.trim()))
+    if (whyIdx >= 0) {
+      const body = lines.slice(whyIdx + 1, whyIdx + 8).find((l) => l.trim() && !l.trim().startsWith('#') && !l.trim().startsWith('|') && !l.trim().startsWith('<'))
+      if (body) extractedPain = body.replace(/[*_`]/g, '').trim().slice(0, 180)
+    }
+  }
+
+  const painText = String(
+    repoContext.pain ||
+    brief.pain ||
+    extractedPain ||
+    `Teams waste hours stitching ${t} workflows, captures, and exports by hand.`
+  ).trim()
+  const painSource = repoContext.painSource || (extractedPain ? 'README.md#Why' : (repoContext.readmePath ? 'README.md' : (brief.url ? `app:${brief.url}` : 'user-spec')))
+
+  const promiseText = String(
+    repoContext.promise ||
+    repoContext.description ||
+    brief.promise ||
+    `${t} delivers the entire workflow from one verified spec in seconds.`
+  ).trim()
+  const promiseSource = repoContext.promiseSource || (repoContext.pkgPath ? 'package.json#description' : 'user-spec')
+
+  const scriptNames = repoContext.scripts ? Object.keys(repoContext.scripts).slice(0, 4).join(', ') : ''
+  const proofText = String(
+    repoContext.proof ||
+    (brief.url ? `Live running app at ${brief.url}` : '') ||
+    (repoContext.testCount ? `${repoContext.testCount} automated tests passing` : '') ||
+    (scriptNames ? `Runnable scripts (${scriptNames}) in ${repoContext.repoName || t}` : '') ||
+    `Verified end-to-end execution in ${repoContext.repoName || t}`
+  ).trim()
+  const proofSource = repoContext.proofSource || (brief.url ? `app:${brief.url}` : (repoContext.pkgPath ? 'package.json#scripts' : 'repo-inspection'))
+
+  return {
+    idea: t,
+    audience: { text: audText, source: audSource },
+    pain: { text: painText, source: painSource },
+    promise: { text: promiseText, source: promiseSource },
+    proof: { text: proofText, source: proofSource },
+  }
+}
+
+export function scoreStoryboardOption(storyboard, creativeBrief = null) {
+  const scenes = Array.isArray(storyboard?.scenes) ? storyboard.scenes : []
+  if (!scenes.length) return { clarity: 0, proof: 0, first3s: 0, overall: 0 }
+
+  // Clarity: concise onScreenText (<= 9 words), clear goal per scene, clean narration
+  let clarityPts = 0
+  for (const sc of scenes) {
+    const onW = String(sc.onScreenText || '').trim().split(/\s+/).filter(Boolean).length
+    const narW = String(sc.narration || sc.text || '').trim().split(/\s+/).filter(Boolean).length
+    if (onW > 0 && onW <= 9) clarityPts += 50
+    else if (onW <= 14) clarityPts += 32
+    else clarityPts += 15
+    if (narW >= 5 && narW <= 26) clarityPts += 35
+    else clarityPts += 15
+    if (sc.goal && String(sc.goal).trim().length > 6) clarityPts += 15
+  }
+  const clarity = Math.max(0, Math.min(100, Math.round(clarityPts / scenes.length)))
+
+  // Proof: % scenes citing real product/repo evidence + product shots
+  const productShots = new Set(['full-bleed-ui', 'zoom-to-element', 'cursor-follow', 'split', 'device-frame', 'terminal', 'page-hero', 'page-scroll', 'page-zoom', 'page-pan'])
+  let evPts = 0
+  let prodDur = 0
+  let totalDur = 0
+  for (const sc of scenes) {
+    const dur = Math.max(1, Number(sc.duration) || 4)
+    totalDur += dur
+    if (productShots.has(sc.shot)) prodDur += dur
+    const kind = sc.evidence?.kind || ''
+    if (kind === 'captured-screen' || kind === 'terminal-output' || kind === 'repo-file' || kind === 'page-section') evPts += 100
+    else if (sc.evidence?.source) evPts += 65
+  }
+  const evAvg = evPts / scenes.length
+  const prodRatio = (prodDur / Math.max(1, totalDur)) * 100
+  const proofBonus = creativeBrief?.proof?.source ? 5 : 0
+  const proof = Math.max(0, Math.min(100, Math.round(evAvg * 0.55 + Math.min(100, prodRatio * 1.2) * 0.45 + proofBonus)))
+
+  // First 3 seconds: Scene 1 duration, punchy hook, and immediate visual proof
+  const s1 = scenes[0]
+  const s1Words = String(s1.narration || s1.text || '').trim().split(/\s+/).filter(Boolean).length
+  const s1Dur = Number(s1.duration) || 4
+  let first3s = 40
+  if (s1Dur <= 4.5) first3s += 20
+  else if (s1Dur <= 6.5) first3s += 10
+  if (s1Words <= 14) first3s += 20
+  else if (s1Words <= 20) first3s += 10
+  if (productShots.has(s1.shot)) first3s += 20
+  else if (s1.shot === 'kinetic-headline') first3s += 10
+  first3s = Math.max(0, Math.min(100, first3s))
+
+  const overall = Math.round(clarity * 0.35 + proof * 0.35 + first3s * 0.30)
+  return { clarity, proof, first3s, overall }
+}
+
+export function generateStoryboardOptions(brief = {}, creativeBrief = null, opts = {}) {
+  const cb = creativeBrief || generateCreativeBrief(brief, opts.repoContext || {})
+  const t = topicOf(brief.idea)
+  const hooks = [
+    `Why juggle five tools for ${t} when one screen does it all?`,
+    `Watch ${t} turn "${cb.pain.text.slice(0, 48).replace(/\.$/, '')}" into live proof in seconds.`,
+    `Here is how to run ${t} end-to-end and verify every frame automatically.`,
+  ]
+
+  const specs = [
+    {
+      index: 1,
+      id: 'result-first',
+      title: '1. Result-First Launch (Hook -> Pain -> Reveal -> Proof -> CTA)',
+      structure: 'result-first',
+      hook: hooks[0],
+      mode: brief.mode || 'launch',
+      build: () => generateScript({ ...brief, mode: brief.mode || 'launch' }, hooks[0]),
+    },
+    {
+      index: 2,
+      id: 'problem-live-proof',
+      title: '2. Problem -> Live Proof -> Metric Spotlight',
+      structure: 'problem-live-proof',
+      hook: hooks[1],
+      mode: brief.mode || 'feature',
+      build: () => [
+        { role: 'Hook', goal: 'Name the exact friction immediately', shot: 'split', visualType: 'text-mask', text: hooks[1], onScreenText: `${t}: live proof`, visual: `${t} live proof`, duration: 4 },
+        { role: 'Demo', goal: 'Show live input entering the product', shot: 'full-bleed-ui', visualType: 'text-mask', text: cb.promise.text, onScreenText: 'One verified workflow', visual: 'live workspace input', duration: 5.5 },
+        { role: 'Moment', goal: 'Zoom into the generated output', shot: 'zoom-to-element', visualType: 'kinetic-headline', text: `Every scene pulls real evidence: ${cb.proof.text}.`, onScreenText: 'Real evidence cited', visual: 'output spotlight', duration: 5.5 },
+        { role: 'Payoff', goal: 'Contrast manual friction vs verified speed', shot: 'device-frame', visualType: 'stats', text: `${cb.audience.text} ship faster with verified quality gates on every render.`, onScreenText: 'Verified workflow speed', visual: 'verified speed', duration: 5 },
+        { role: 'CTA', goal: 'Clear next step', shot: 'split', visualType: 'text-mask', text: ctaLine(brief), onScreenText: `Try ${t} today`, visual: 'closing call to action', duration: 4 },
+      ],
+    },
+    {
+      index: 3,
+      id: 'step-by-step',
+      title: '3. Step-by-Step Walkthrough (Setup -> Execute -> Verify)',
+      structure: 'step-by-step',
+      hook: hooks[2],
+      mode: brief.mode || 'walkthrough',
+      build: () => [
+        { role: 'Hook', goal: 'Promise a clear end-to-end walkthrough', shot: 'full-bleed-ui', visualType: 'text-mask', text: hooks[2], onScreenText: `Inside ${t}`, visual: 'walkthrough overview', duration: 4.5 },
+        { role: 'Setup', goal: 'Step 1: inspect inputs and creative brief', shot: 'cursor-follow', visualType: 'kinetic-headline', text: `Step one: ${t} reads your repo and locks the target audience and proof.`, onScreenText: '01 · Inspect repo', visual: 'step 1 inspect', duration: 5.5 },
+        { role: 'Point', goal: 'Step 2: capture and compose scenes', shot: 'split', visualType: 'diagram', text: `Step two: capture live UI at 2x resolution and align cuts to the beat.`, onScreenText: '02 · Capture & compose', visual: 'step 2 compose', duration: 5.5 },
+        { role: 'Payoff', goal: 'Step 3: run automated quality gates', shot: 'zoom-to-element', visualType: 'text-mask', text: `Step three: verify loudness, framing, and zero static holds before export.`, onScreenText: '03 · Verify export', visual: 'step 3 verify', duration: 5 },
+        { role: 'CTA', goal: 'Wrap up with one clear action', shot: 'device-frame', visualType: 'text-mask', text: ctaLine(brief), onScreenText: `Run ${t} now`, visual: 'next step cta', duration: 4 },
+      ],
+    },
+  ]
+
+  const options = specs.map((sp) => {
+    const rawScenes = sp.build()
+    const storyboard = createStoryboard(
+      { ...brief, mode: sp.mode },
+      rawScenes,
+      { format: opts.format || brief.format, quality: opts.quality || brief.quality, fps: opts.fps, voice: opts.voice, brand: opts.brand },
+    )
+    const scores = scoreStoryboardOption(storyboard, cb)
+    return {
+      index: sp.index,
+      id: sp.id,
+      title: sp.title,
+      structure: sp.structure,
+      hook: sp.hook,
+      storyboard,
+      scores,
+    }
+  })
+
+  return { creativeBrief: cb, hooks, options }
+}
+
 export function generateScript(brief, hook) {
   const t = topicOf(brief.idea), aud = brief.audience || 'you'
   const hooks = buildHooks(brief)
@@ -168,30 +651,13 @@ export function generateScript(brief, hook) {
 
   let scenes
   const mode = String(brief.mode || (brief.isDemo ? 'launch' : '')).toLowerCase()
-  if (mode === 'hackathon') {
-    scenes = [
-      mkScene('Hook', h, `${t} problem opener`),
-      mkScene('Setup', `Here is the real problem ${t} solves, demonstrated live from the app.`, 'problem and app entry'),
-      mkScene('Point', `Watch as we enter a live input, trigger the pipeline, and get real results on screen.`, 'live hands-on execution'),
-      mkScene('Point', `Under the hood, the architecture keeps execution fast, modular, and self-contained.`, 'architecture overview'),
-      mkScene('CTA', ctaLine(brief), 'repo and try it'),
-    ]
-  } else if (mode === 'tutorial') {
-    scenes = [
-      mkScene('Hook', `In this tutorial, you will learn how to use ${t} step by step.`, `${t} tutorial goal`),
-      mkScene('Setup', `Step one: open the workspace and configure your starting inputs.`, 'step 1 setup'),
-      mkScene('Point', `Step two: type your prompt or upload your data, then run the action.`, 'step 2 live input'),
-      mkScene('Payoff', `Step three: inspect the live output and verify everything worked cleanly.`, 'step 3 verify output'),
-      mkScene('CTA', ctaLine(brief), 'subscribe and try it'),
-    ]
-  } else if (mode === 'walkthrough' || brief.isDemo) {
-    scenes = [
-      mkScene('Hook', h, `${t} live opener`),
-      mkScene('Setup', `Look at the workflow. Everything lives in one clean workspace with no tab switching.`, 'clean workspace walkthrough'),
-      mkScene('Point', `Pick your inputs, hit run, and watch the whole pipeline execute automatically in real time.`, 'live feature execution'),
-      mkScene('Payoff', `What normally takes an hour of manual stitching wraps up in seconds, ready to ship.`, 'finished output ready'),
-      mkScene('CTA', ctaLine(brief), 'try it now'),
-    ]
+  if (mode && VIDEO_TYPES[mode]) {
+    const typeDef = getVideoType(mode)
+    scenes = typeDef.buildScenes(brief, { hooks: [h, ...hooks.slice(1)], cta: ctaLine(brief) }).map((s) => ({
+      ...s,
+      id: s.id || uid(),
+      themeId: s.themeId || 'editorial-light',
+    }))
   } else {
     const angle = hashPick(t, 3)
     if (angle === 0) {
@@ -225,7 +691,8 @@ export function generateScript(brief, hook) {
   }
 
   // Fit to the requested length: drop Point scenes first, then trim wording.
-  const target = Number(brief.lengthSec) || 45
+  const typeDefault = (mode && VIDEO_TYPES[mode]) ? getVideoType(mode).defaultSec : 45
+  const target = Number(brief.lengthSec) || typeDefault || 45
   const totalEst = () => scenes.reduce((n, s) => n + estimateSeconds(s.text), 0)
   while (totalEst() > target * 1.2 && scenes.filter((s) => s.role === 'Point').length > 1) {
     scenes.splice(scenes.findIndex((s) => s.role === 'Point'), 1)
@@ -238,7 +705,7 @@ export function generateScript(brief, hook) {
       return { ...s, text: words.slice(0, cap).join(' ').replace(/[,\s—-]+$/, '') + '.' }
     })
   }
-  return scenes
+  return enrichScenesWithVisuals(scenes, brief)
 }
 
 const hasHookPower = (text) => /\d/.test(text) || text.includes('?') || /\b(stop|nobody|never|secret|truth|mistake|wrong)\b/i.test(text)
@@ -264,20 +731,43 @@ export function scoreScript(scenes, rate = 1) {
 
 const FILLERS = [[/\bactually\b[,]?\s*/gi, ''], [/\bbasically\b[,]?\s*/gi, ''], [/\bliterally\b[,]?\s*/gi, ''], [/\bjust\b\s+/gi, ''], [/\bum+\b[,]?\s*/gi, ''], [/\buh+\b[,]?\s*/gi, ''], [/\bright\?\s*/gi, ''], [/\bso yeah\b[,]?\s*/gi, '']]
 
+const CONTRACTIONS = [
+  [/\bit is\b/gi, "it's"],
+  [/\bthat is\b/gi, "that's"],
+  [/\bthere is\b/gi, "there's"],
+  [/\byou will\b/gi, "you'll"],
+  [/\bwe will\b/gi, "we'll"],
+  [/\bdo not\b/gi, "don't"],
+  [/\bdoes not\b/gi, "doesn't"],
+  [/\bcannot\b/gi, "can't"],
+  [/\blet us\b/gi, "let's"],
+]
+
+const HYPE_WORDS_RE = /\b(unlock|seamless|seamlessly|game-changer|game changer|elevate|revolutionize|supercharge|delve|tapestry|unleash|next-level|next level|empower|synergy|transformative|cutting-edge|cutting edge)\b/gi
+
 export function fixScript(scenes, brief) {
   const changes = []
   let out = scenes.map((s) => ({ ...s }))
   out = out.map((s, i) => {
     let t = s.text
     for (const [re, rep] of FILLERS) t = t.replace(re, rep)
-    t = t.replace(/\s{2,}/g, ' ').replace(/\s+([.!?])/g, '$1').trim()
-    if (t && t !== s.text.trim()) changes.push(`Scene ${i + 1}: removed filler words.`)
-    return { ...s, text: t || s.text }
+    t = t.replace(HYPE_WORDS_RE, '')
+    for (const [re, rep] of CONTRACTIONS) t = t.replace(re, rep)
+    t = t.replace(/\s{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').trim()
+    if (t && t !== s.text.trim()) changes.push(`Scene ${i + 1}: tightened spoken copy.`)
+    return { ...s, text: t || s.text, narration: t || s.text }
   })
   const first = out[0]
-  if (first) {
+  const modeLower = String(brief?.mode || '').toLowerCase()
+  if (first && first.role === 'Hook' && !['short', 'feature', 'hackathon', 'walkthrough', 'tutorial'].includes(modeLower)) {
     const w = first.text.split(/\s+/).filter(Boolean).length
-    if (!(hasHookPower(first.text) && w <= 18)) { first.text = buildHooks(brief)[0]; changes.push('Hook rewritten with a bold claim + curiosity gap.') }
+    if (!(hasHookPower(first.text) && w <= 18)) {
+      first.text = buildHooks(brief)[0]
+      first.narration = first.text
+      first.onScreenText = shortHeadline(first.text, 6)
+      first.headline = first.onScreenText
+      changes.push('Hook rewritten with a bold claim + curiosity gap.')
+    }
   }
   out = out.map((s, i) => {
     const words = s.text.split(/\s+/)
@@ -314,10 +804,26 @@ export function socialCaption(brief, hookText) {
   return { caption, hashtags: tags.slice(0, 6) }
 }
 
-export function chunkText(text, size = 3) {
+const TRAILING_WEAK = new Set(['a', 'an', 'the', 'on', 'in', 'at', 'to', 'of', 'for', 'by', 'or', 'and', 'with'])
+
+export function chunkText(text, size = 4) {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean)
+  if (!words.length) return [text]
   const out = []
-  for (let i = 0; i < words.length; i += size) out.push(words.slice(i, i + size).join(' '))
+  let i = 0
+  while (i < words.length) {
+    let end = Math.min(words.length, i + size)
+    // Prefer breaking at punctuation within window
+    for (let k = i + 1; k < end; k++) {
+      if (/[,;:.!?]$/.test(words[k - 1])) { end = k; break }
+    }
+    // Never end a caption chunk on a weak dangling word like a/the/on
+    while (end < words.length && TRAILING_WEAK.has(words[end - 1].toLowerCase().replace(/[^a-z]/g, ''))) {
+      end++
+    }
+    out.push(words.slice(i, end).join(' '))
+    i = end
+  }
   return out.length ? out : [text]
 }
 

@@ -15,6 +15,16 @@ cp vidsmith-output/vidsmith-demo/video.mp4 public/demo/vidsmith-demo.mp4
 cp vidsmith-output/vidsmith-demo/thumbnail.png public/demo/poster.png
 ```
 
+## Webpage-first variant
+
+To build a landing page first and turn that actual page into the video (screenshots of each section plus narration from the page copy):
+
+```bash
+npm run video -- page --idea "Vidsmith — repo to finished short video" --vibe midnight-terminal --format 16:9 --out vidsmith-output/vidsmith-page
+```
+
+Outputs include `page/index.html`, `page.json`, and `page-shots/section-*.png` alongside the usual video bundle.
+
 ## Output
 
 - Format: 16:9, 1280×720, 30 fps

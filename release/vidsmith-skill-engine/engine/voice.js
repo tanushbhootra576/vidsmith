@@ -5,14 +5,14 @@
 //        "elevenlabs" (cloud voices, needs ELEVENLABS_API_KEY),
 //        "off". Returns clips [{ offset, b64, mime, file }] or null.
 import { execFile, spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { estimateSeconds } from './brain.js'
 import { getCachedVoice, hashSceneKey, saveCachedVoice } from './cache.js'
-import { getAudioDuration } from './edit.js'
+import { getAudioDuration, getFfmpegBin } from './edit.js'
 
 const EDGE_VOICES = {
   aarav: { name: 'en-IN-PrabhatNeural', rate: '+0%', pitch: '-1Hz' },
@@ -166,9 +166,44 @@ export function realignCueText(cues, originalText) {
   return out
 }
 
-export function normalizeSpokenText(text) {
-  return String(text || '')
+const DEFAULT_PRONUNCIATION = [
+  [/\bhttps?:\/\/(www\.)?/gi, ''],
+  [/\b([a-z0-9-]+)\.js\b/gi, '$1 dot J S'],
+  [/\b([a-z0-9-]+)\.ts\b/gi, '$1 dot T S'],
+  [/\b([a-z0-9-]+)\.json\b/gi, '$1 dot jay-son'],
+  [/\b1080p\b/gi, '1080 p'],
+  [/\b720p\b/gi, '720 p'],
+  [/\b48kHz\b/gi, '48 kilohertz'],
+  [/\b9:16\b/g, '9 by 16'],
+  [/\b16:9\b/g, '16 by 9'],
+  [/\b1:1\b/g, '1 by 1'],
+  [/\bLUFS\b/gi, 'luffs'],
+  [/\bJSON\b/g, 'jay-son'],
+  [/\bCLI\b/g, 'C L I'],
+  [/\bAPI\b/g, 'A P I'],
+  [/\bTTS\b/g, 'T T S'],
+  [/\bUI\b/g, 'U I'],
+  [/\bURL\b/g, 'U R L'],
+  [/\bMP4\b/gi, 'M P 4'],
+  [/\bnpm\b/g, 'N P M'],
+  [/\bnpx\b/g, 'N P X'],
+  [/\bpnpm\b/g, 'P N P M'],
+]
+
+export function normalizeSpokenText(text, dictionary = null) {
+  let out = String(text || '')
     .replace(/\s*[—–]{1,2}\s*/g, ', ')
+  if (dictionary && typeof dictionary === 'object') {
+    for (const [k, v] of Object.entries(dictionary)) {
+      if (!k) continue
+      const esc = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      out = out.replace(new RegExp(`\\b${esc}\\b`, 'gi'), String(v))
+    }
+  }
+  for (const [re, rep] of DEFAULT_PRONUNCIATION) {
+    out = out.replace(re, rep)
+  }
+  return out
     // Split glued CamelCase / PascalCase names so TTS reads each word.
     .replace(/\bThe([A-Z][a-z])/g, 'The $1')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -221,14 +256,14 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') 
     ? { name: voice.edgeVoice, rate: voice.edgeRate || '+0%', pitch: voice.edgePitch || '+0Hz' }
     : (EDGE_VOICES[voice.id] || (voice.gender === 'Female' ? EDGE_VOICES.priya : EDGE_VOICES.aarav))
   const clips = []
-  let usedVoice = cfg.name
+  let lockedVoice = null
   for (let i = 0; i < scenes.length; i++) {
     const file = `scene-${i + 1}.mp3`
     const vttFile = `scene-${i + 1}.vtt`
     const outPath = join(dir, file)
     const vttPath = join(dir, vttFile)
     const spoken = normalizeSpokenText(scenes[i].text)
-    const voiceCandidates = edgeFallbackVoices(cfg.name, voice.gender)
+    const voiceCandidates = lockedVoice ? [lockedVoice] : edgeFallbackVoices(cfg.name, voice.gender)
 
     let hit = null
     let hitVoice = ''
@@ -240,7 +275,7 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') 
     if (hit) {
       await writeFile(outPath, hit.buf)
       await rm(vttPath, { force: true }).catch(() => {})
-      usedVoice = hitVoice
+      if (!lockedVoice) lockedVoice = hitVoice
       clips.push({ offset: offsets[i], b64: hit.buf.toString('base64'), mime: hit.mime, file, cues: hit.cues, cached: true })
       continue
     }
@@ -266,7 +301,7 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') 
       if (!lastErr) break
     }
     if (lastErr) throw lastErr
-    usedVoice = chosenVoice
+    if (!lockedVoice) lockedVoice = chosenVoice
     await new Promise((r) => setTimeout(r, 900))
 
     const buf = await readFile(outPath)
@@ -276,7 +311,131 @@ async function edgeTtsClips(scenes, voice, offsets, dir, runner, cacheDir = '') 
     if (usedKey) await saveCachedVoice(cacheDir, usedKey, { buf, mime: 'audio/mpeg', ext: 'mp3', cues })
     clips.push({ offset: offsets[i], b64: buf.toString('base64'), mime: 'audio/mpeg', file, cues })
   }
-  return { clips, note: `edge-tts neural voice "${usedVoice}" (${voice.gender}, ${voice.accentLabel || voice.label})`, log: '' }
+  return { clips, note: `edge-tts neural voice "${lockedVoice || cfg.name}" (${voice.gender}, ${voice.accentLabel || voice.label})`, log: '' }
+}
+
+/**
+ * Analyze decoded 16-bit mono PCM at 10ms resolution. Returns active-window
+ * bounds plus internal silence gaps longer than `minPauseSec` (word gaps are
+ * left alone). Doing this ourselves avoids ffmpeg silenceremove's quirky
+ * negative stop_periods behavior, which can drop speech after the second pause.
+ */
+export function analyzeClipPcm(buf, sampleRate = 24000, { thresholdDb = -45, minPauseSec = 0.5 } = {}) {
+  const win = Math.max(1, Math.round(sampleRate * 0.01))
+  const nWin = Math.floor((buf.length / 2) / win)
+  if (!nWin) return null
+  const thr = Math.pow(10, thresholdDb / 20)
+  const active = new Array(nWin)
+  let first = -1
+  let last = -1
+  for (let w = 0; w < nWin; w++) {
+    let sum = 0
+    const base = w * win * 2
+    for (let i = 0; i < win; i++) {
+      const v = buf.readInt16LE(base + i * 2) / 32768
+      sum += v * v
+    }
+    const on = Math.sqrt(sum / win) >= thr
+    active[w] = on
+    if (on) {
+      if (first < 0) first = w
+      last = w
+    }
+  }
+  if (first < 0) return null
+  const winSec = win / sampleRate
+  const total = (buf.length / 2) / sampleRate
+  const gaps = []
+  let runStart = -1
+  for (let w = first + 1; w <= last + 1; w++) {
+    const silent = w <= last && !active[w]
+    if (silent && runStart < 0) runStart = w
+    if (!silent && runStart >= 0) {
+      const length = (w - runStart) * winSec
+      if (length > minPauseSec) gaps.push({ start: runStart * winSec, end: w * winSec })
+      runStart = -1
+    }
+  }
+  return {
+    total,
+    start: Math.max(0, first * winSec - 0.05),
+    end: Math.min(total, (last + 1) * winSec + 0.10),
+    gaps,
+  }
+}
+
+/**
+ * Trim lead/tail silence and squeeze long TTS sentence pauses down to a natural
+ * beat, re-encoding the clip in place. Returns a time mapper for VTT cues.
+ */
+export async function processClipPauses(filePath, mime, { targetPauseSec = 0.26 } = {}) {
+  if (!filePath || !existsSync(filePath)) return null
+  const bin = await getFfmpegBin().catch(() => null)
+  if (!bin) return null
+  const decoded = await new Promise((resolve) => {
+    execFile(bin, ['-v', 'error', '-i', filePath, '-f', 's16le', '-ac', '1', '-ar', '24000', '-'], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 30000 }, (err, stdout) => resolve(err ? null : stdout))
+  })
+  if (!decoded || !decoded.length) return null
+  const info = analyzeClipPcm(decoded, 24000)
+  if (!info) return null
+  const { start, end } = info
+  const gaps = info.gaps.map((g) => ({
+    start: Math.max(start, Math.min(end, g.start)),
+    end: Math.max(start, Math.min(end, g.end)),
+  })).filter((g) => g.end - g.start > targetPauseSec + 0.15)
+  const trimmed = start > 0.06 || end < info.total - 0.06
+  if (!trimmed && gaps.length === 0) return null
+
+  const P = targetPauseSec
+  const segments = []
+  let cursor = start
+  for (const g of gaps) {
+    if (g.start > cursor + 0.15) segments.push([cursor, g.start + P])
+    cursor = g.end
+  }
+  if (end > cursor + 0.15) segments.push([cursor, end])
+  if (!segments.length) return null
+
+  const isWav = /wav/.test(String(mime || '')) || /\.wav$/i.test(filePath)
+  const tmp = filePath.replace(/(\.[a-z0-9]+)$/i, `.trim$1`)
+  if (tmp === filePath) return null
+  const codec = isWav ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'libmp3lame', '-b:a', '128k']
+  try {
+    let filter
+    if (segments.length === 1) {
+      const [a, b] = segments[0]
+      filter = `[0:a]atrim=start=${a.toFixed(3)}:end=${b.toFixed(3)},asetpts=PTS-STARTPTS[out]`
+    } else {
+      const parts = segments.map(([a, b], i) => `[0:a]atrim=start=${a.toFixed(3)}:end=${b.toFixed(3)},asetpts=PTS-STARTPTS[s${i}]`)
+      const labels = segments.map((_, i) => `[s${i}]`).join('')
+      filter = `${parts.join(';')};${labels}concat=n=${segments.length}:v=0:a=1[out]`
+    }
+    await run(bin, ['-y', '-hide_banner', '-loglevel', 'error', '-i', filePath, '-filter_complex', filter, '-map', '[out]', ...codec, tmp], 30000)
+    if (!existsSync(tmp)) return null
+    await rename(tmp, filePath)
+  } catch {
+    await rm(tmp, { force: true }).catch(() => {})
+    return null
+  }
+
+  const newDuration = end - start - gaps.reduce((n, g) => n + (g.end - g.start) - P, 0)
+  const mapTime = (t) => {
+    const x = Number(t) || 0
+    if (x <= start) return 0
+    if (x >= end) return Math.max(0, newDuration)
+    let out = 0
+    let cur = start
+    for (const g of gaps) {
+      if (x <= g.start) break
+      out += Math.min(x, g.start) - cur
+      if (x <= g.end) return Math.max(0, Math.min(newDuration, out + Math.min(P, x - g.start)))
+      out += P
+      cur = g.end
+    }
+    out += x - cur
+    return Math.max(0, Math.min(newDuration, out))
+  }
+  return { start, end, newDuration, mapped: trimmed || gaps.length > 0, mapTime }
 }
 
 export function wavDuration(buf) {
@@ -318,6 +477,12 @@ export function mp3Duration(buf) {
 }
 
 export async function detectOfflineNeural() {
+  for (const [cmd, baseArgs] of [['kokoro-tts', []], ['python', ['-m', 'kokoro_onnx']], ['python', ['-c', 'import kokoro']]]) {
+    try {
+      await run(cmd, [...baseArgs, ...(cmd === 'python' && baseArgs[0] === '-c' ? [] : ['--help'])], 5000)
+      return { kind: 'kokoro', cmd, baseArgs, modelPath: '' }
+    } catch { /* try next */ }
+  }
   const modelEnv = process.env.VIDSMITH_PIPER_MODEL || ''
   let modelPath = modelEnv && existsSync(modelEnv) ? modelEnv : ''
   if (!modelPath) {
@@ -333,12 +498,6 @@ export async function detectOfflineNeural() {
         return { kind: 'piper', cmd, baseArgs, modelPath }
       } catch { /* try next */ }
     }
-  }
-  for (const [cmd, baseArgs] of [['kokoro-tts', []], ['python', ['-m', 'kokoro_onnx']]]) {
-    try {
-      await run(cmd, [...baseArgs, '--help'], 5000)
-      return { kind: 'kokoro', cmd, baseArgs, modelPath: '' }
-    } catch { /* try next */ }
   }
   return null
 }
@@ -386,10 +545,11 @@ async function offlineNeuralClips(scenes, voice, offsets, dir, runner, cacheDir 
 }
 
 /**
- * @param mode "auto" | "edge" | "piper" | "kokoro" | "sapi" | "elevenlabs" | "off"
+ * @param mode "auto" | "kokoro" | "edge" | "piper" | "sapi" | "elevenlabs" | "off"
  */
-export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiKey, cache = true, cacheDir } = {}) {
+export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiKey, cache = true, cacheDir, gapSec = 0.25 } = {}) {
   if (mode === 'off') return null
+  const clampedGap = Math.max(0.2, Math.min(0.4, Number(gapSec) || 0.25))
   const offsets = []
   let acc = 0
   for (const s of scenes) { offsets.push(acc); acc += estimateSeconds(s.text, voice.rate) }
@@ -405,7 +565,15 @@ export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiK
   let res = null
   if (mode === 'elevenlabs') {
     res = await elevenLabsClips(scenes, voice, offsets, dir, apiKey, resolvedCache)
-  } else if (mode === 'edge' || mode === 'auto') {
+  } else if (mode === 'kokoro' || mode === 'piper' || mode === 'auto') {
+    const offlineNeural = await detectOfflineNeural()
+    if (offlineNeural && (mode === 'auto' || offlineNeural.kind === mode)) {
+      res = await offlineNeuralClips(scenes, voice, offsets, dir, offlineNeural, resolvedCache).catch(() => null)
+    } else if (mode === 'piper' || mode === 'kokoro') {
+      throw new Error(`${mode} requested but no local neural TTS binary/model found.`)
+    }
+  }
+  if (!res && (mode === 'edge' || mode === 'auto')) {
     const runner = await detectEdgeTts()
     if (runner) {
       try {
@@ -418,25 +586,35 @@ export async function generateClips(scenes, voice, { mode = 'auto', outDir, apiK
       throw new Error('edge-tts not found. Install with: pip install edge-tts')
     }
   }
-  if (!res && (mode === 'auto' || mode === 'piper' || mode === 'kokoro')) {
-    const offlineNeural = await detectOfflineNeural()
-    if (offlineNeural) {
-      res = await offlineNeuralClips(scenes, voice, offsets, dir, offlineNeural, resolvedCache).catch(() => null)
-    } else if (mode === 'piper' || mode === 'kokoro') {
-      throw new Error(`${mode} requested but no local neural TTS binary/model found.`)
-    }
-  }
   if (!res && mode !== 'elevenlabs') res = await sapiClips(scenes, voice, offsets, dir, resolvedCache)
   if (!res) return null
 
-  // Measure actual audio clip durations so captions, screen capture & audio stay 1:1 synced
+  // Trim lead/tail silence and tighten long TTS sentence pauses so narration
+  // stays musical and captions/cuts stay 1:1 synced with the cleaned audio.
   let accReal = 0
   const durations = []
   for (let i = 0; i < res.clips.length; i++) {
-    const fileBuf = await readFile(join(dir, res.clips[i].file)).catch(() => null)
+    const clipPath = join(dir, res.clips[i].file)
+    const proc = await processClipPauses(clipPath, res.clips[i].mime)
+    if (proc) {
+      const cleanedBuf = await readFile(clipPath).catch(() => null)
+      if (cleanedBuf) res.clips[i].b64 = cleanedBuf.toString('base64')
+    }
+    const fileBuf = await readFile(clipPath).catch(() => null)
     let measured = fileBuf ? (res.clips[i].mime === 'audio/wav' ? wavDuration(fileBuf) : mp3Duration(fileBuf)) : 0
-    if (!measured) measured = await getAudioDuration(join(dir, res.clips[i].file)).catch(() => 0)
-    const dur = Math.max(1.5, measured > 0 ? measured + 0.25 : estimateSeconds(scenes[i].text, voice.rate))
+    if (!measured) measured = await getAudioDuration(clipPath).catch(() => 0)
+    if (Array.isArray(res.clips[i].cues) && res.clips[i].cues.length) {
+      res.clips[i].cues = res.clips[i].cues.map((c) => {
+        const mappedStart = proc ? proc.mapTime(c.start) : Number(c.start || 0)
+        const mappedEnd = proc ? proc.mapTime(c.end) : Number(c.end || 0)
+        const start = Math.max(0, mappedStart)
+        const end = measured > 0
+          ? Math.min(measured, Math.max(start + 0.2, mappedEnd))
+          : Math.max(start + 0.2, mappedEnd)
+        return { ...c, start, end }
+      })
+    }
+    const dur = Math.max(1.5, measured > 0 ? measured + clampedGap : estimateSeconds(scenes[i].text, voice.rate))
     res.clips[i].offset = accReal
     res.clips[i].duration = dur
     durations.push(dur)

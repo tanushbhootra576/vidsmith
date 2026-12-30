@@ -12,6 +12,13 @@ dist
 dist-ssr
 vidsmith-output
 vidsmith-video
+# Shipped skill folders (the generic ignore above targets generated project folders)
+!skill/vidsmith-video/
+!skill/vidsmith-video/**
+!.opencode/skills/vidsmith-video/
+!.opencode/skills/vidsmith-video/**
+!release/vidsmith-skill-engine/skill/vidsmith-video/
+!release/vidsmith-skill-engine/skill/vidsmith-video/**
 .playwright-mcp
 *.local
 *.tsbuildinfo

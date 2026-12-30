@@ -12,13 +12,17 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  VOICES, buildChapters, buildHooks, buildSrt, estimateSeconds, fixScript, generateDirections, generatePlan,
-  generateScript, normalizeAccent, normalizeFormat, normalizeGender, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat, socialCaption,
+  THEMES, VOICES, buildChapters, buildHooks, buildSrt, createStoryboard, enrichScenesWithVisuals, estimateSeconds, fixScript, generateCreativeBrief, generateDirections, generatePlan,
+  generateStoryboardOptions, normalizeAccent, normalizeFormat, normalizeGender, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat, socialCaption,
+  validateStoryboard,
 } from './brain.js'
 import { captureApp, captureTerminalCommands } from './capture.js'
+import { critiqueOutput } from './critique.js'
 import { DIRECTIONS, resolveDirection } from './direction.js'
+import { getVideoType, validateTypeInputs } from './types/index.js'
+import { buildPageStoryboard, prepareWebpage } from './page.js'
 import { MUSIC_STYLES, editVideo, hasFfmpeg } from './edit.js'
-import { evaluateOutput } from './eval.js'
+import { evaluateOutput, visionReviewFrames } from './eval.js'
 import { renderVideo, renderVideoDeterministic, videoSize } from './render.js'
 import { startReviewServer } from './review.js'
 import { generateClips } from './voice.js'
@@ -40,7 +44,7 @@ const pick = async (q, options, defIndex = 0) => {
   return hit || options[defIndex]
 }
 
-const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4', 'mp4', 'all-formats', 'snap-beat', 'deterministic', 'install'])
+const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4', 'mp4', 'all-formats', 'snap-beat', 'deterministic', 'install', 'storyboard-only'])
 
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -79,7 +83,18 @@ function applyRenderFlags(spec, flags) {
   if (flags['no-mp4'] !== undefined ? flagTrue(flags, 'no-mp4') : flagFalse(flags, 'mp4')) spec.mp4 = false
   else if (flags.mp4 !== undefined) spec.mp4 = flagTrue(flags, 'mp4')
   if (flags.displayUrl !== undefined) spec.displayUrl = flags.displayUrl
+  if (flags.url !== undefined) spec.url = flags.url
+  if (flags.html !== undefined) spec.html = flags.html
+  if (flags.page !== undefined) {
+    if (/^https?:\/\//i.test(flags.page)) spec.pageUrl = flags.page
+    else spec.html = flags.page
+  }
+  if (flags.cmd !== undefined) spec.cmd = flags.cmd
   if (flags.cwd !== undefined) spec.cwd = flags.cwd
+  if (flags.storyboard !== undefined) spec.storyboardPath = flags.storyboard
+  if (flags['storyboard-only'] !== undefined) spec.storyboardOnly = flagTrue(flags, 'storyboard-only')
+  if (flags.pick !== undefined) spec.pick = Number(flags.pick)
+  if (flags.yes !== undefined) spec.yes = flagTrue(flags, 'yes')
   return spec
 }
 
@@ -143,7 +158,7 @@ async function interactiveSpec(flags) {
   ]))
   const platform = String(platformRaw)
 
-  const mode = flags.mode || (nonInteractive ? 'launch' : await pick('4b. Video type / mode?', ['launch (product overview)', 'hackathon (problem -> live demo -> stack)', 'tutorial (step-by-step hands-on)', 'walkthrough (full app tour)'], 0)).split(' ')[0]
+  const mode = flags.mode || (nonInteractive ? 'launch' : await pick('4b. Video type / mode?', ['launch (product overview)', 'feature (single feature spotlight)', 'hackathon (problem -> live demo -> stack)', 'walkthrough (full app tour)', 'tutorial (step-by-step hands-on)', 'webpage (build or capture a landing page, turn the page itself into the video)', 'short (15-30s vertical)'], 0)).split(' ')[0]
 
   const orientRaw = flags.format || flags.orientation || (nonInteractive ? '9:16' : await pick('4. Video orientation?', [
     'portrait (9:16 — Shorts / Reels / TikTok)',
@@ -225,7 +240,20 @@ async function interactiveSpec(flags) {
 }
 
 async function buildOutputs(spec, outDir) {
-  const mode = String(spec.mode || (spec.url ? 'launch' : 'short')).toLowerCase()
+  let pageInfo = spec.page && typeof spec.page === 'object' && Array.isArray(spec.page.sections) && spec.page.sections.length ? spec.page : null
+  const hasPageSource = Boolean(
+    spec.html || spec.pageUrl ||
+    (typeof spec.page === 'string' && spec.page) ||
+    (spec.pageContent && typeof spec.pageContent === 'object' && Object.keys(spec.pageContent).length) ||
+    (spec.page && typeof spec.page === 'object' && !Array.isArray(spec.page.sections))
+  )
+  const pageRequested = Boolean(pageInfo || hasPageSource || String(spec.mode || '').toLowerCase() === 'webpage')
+  const mode = String(pageRequested ? 'webpage' : (spec.mode || (spec.url ? 'launch' : 'short'))).toLowerCase()
+  const typeDef = getVideoType(mode)
+  const typeCheck = validateTypeInputs(mode, spec)
+  if (!typeCheck.ok) {
+    throw new Error(`Missing required material for "${mode}" video:\n  - ${typeCheck.missing.join('\n  - ')}`)
+  }
   const dir = resolveDirection(spec.vibe || spec.direction || 'auto', { idea: spec.idea || '', seed: spec.seed })
   const explicitVoice = spec.voice && String(spec.voice).toLowerCase() !== 'auto'
   let voice
@@ -238,19 +266,38 @@ async function buildOutputs(spec, outDir) {
   } else {
     voice = resolveVoice(dir.voice)
   }
-  const theme = spec.theme && spec.theme !== 'auto' ? spec.theme : dir.theme
+  if (!pageInfo && (mode === 'webpage' || hasPageSource)) {
+    const preferredThemeId = spec.theme && !['auto', 'custom'].includes(spec.theme) ? spec.theme : dir.theme
+    const baseTheme = { ...(THEMES.find((t) => t.id === preferredThemeId) || THEMES[0]), ...(spec.customTheme || {}) }
+    console.log('\n🌐 Building / capturing the webpage first…')
+    pageInfo = await prepareWebpage({ ...spec, cwd: spec.cwd || process.cwd() }, outDir, { direction: dir, theme: baseTheme })
+    spec = { ...spec, page: pageInfo, mode: 'webpage' }
+  }
+  const explicitTheme = Boolean(spec.theme && spec.theme !== 'auto')
+  const brand = (!pageInfo && !explicitTheme && (spec.cwd || spec.url))
+    ? await extractProductBrand(spec.cwd || process.cwd()).catch(() => null)
+    : null
+  const pageTheme = pageInfo && pageInfo.theme && typeof pageInfo.theme === 'object' ? pageInfo.theme : null
+  const customTheme = spec.customTheme || (pageTheme ? { ...pageTheme, id: 'page' } : null) || (brand?.theme ? brand.theme : null)
+  const theme = explicitTheme ? spec.theme : (customTheme ? 'custom' : dir.theme)
+  if (brand?.logo && !spec.logo) spec.logo = brand.logo
+  if (brand?.fontFamily && !spec.brand?.fontFamily) {
+    spec.brand = { ...(spec.brand || {}), ...brand }
+  }
   const background = spec.background && spec.background !== 'auto' ? spec.background : dir.background
   const captionStyle = spec.captionStyle && spec.captionStyle !== 'auto' ? spec.captionStyle : dir.captionStyle
   const music = spec.music && spec.music !== 'auto' ? spec.music : dir.music
   const badge = Boolean(spec.badge)
   const emojis = Boolean(spec.emojis)
+  const pageIdea = pageInfo ? String(pageInfo.brandName || pageInfo.title || pageInfo.sourceUrl || 'Webpage').trim() : ''
+  const effectiveIdea = String(spec.idea || pageIdea || '').trim()
   const brief = {
-    idea: spec.idea, audience: spec.audience || 'general audience',
+    idea: effectiveIdea, audience: spec.audience || 'general audience',
     platform: spec.platform || 'YouTube Shorts',
     tone: spec.tone || 'energetic and friendly',
     goal: spec.goal || 'Get more followers',
-    lengthSec: Number(spec.lengthSec) || 45,
-    isDemo: Boolean(spec.url),
+    lengthSec: Number(spec.lengthSec) || typeDef.defaultSec || 45,
+    isDemo: Boolean(spec.url || spec.pageUrl || pageInfo),
     mode,
   }
   const format = normalizeFormat(spec.format)
@@ -260,14 +307,16 @@ async function buildOutputs(spec, outDir) {
   const snapToBeat = Boolean(spec.snapToBeat)
   const layout = spec.layout && spec.layout !== 'auto' ? spec.layout : (dir.layout || 'default')
   const frame = spec.frame && spec.frame !== 'auto' ? spec.frame : dir.frame
-  const rate = voice.rate
+  const rate = typeDef.voiceRate || voice.rate
+  const pageDisplayFont = pageInfo ? (pageInfo.displayFont || pageInfo.fontFamily || '') : ''
+  const pageBodyFont = pageInfo ? (pageInfo.fontFamily || '') : ''
   const design = {
     id: dir.id, name: dir.name, tagline: dir.tagline,
-    displayFont: dir.displayFont, displayWeight: dir.displayWeight,
-    bodyFont: dir.bodyFont, bodyWeight: dir.bodyWeight,
+    displayFont: brand?.fontFamily || pageDisplayFont || dir.displayFont, displayWeight: dir.displayWeight,
+    bodyFont: brand?.fontFamily || pageBodyFont || dir.bodyFont, bodyWeight: dir.bodyWeight,
     monoFont: dir.monoFont, displayTracking: dir.displayTracking,
     uppercase: dir.uppercase, titleAlign: dir.titleAlign,
-    cardStyle: dir.cardStyle, decoration: dir.decoration,
+    cardStyle: dir.cardStyle, stageGrammar: dir.stageGrammar || 'full-bleed-editorial', decoration: dir.decoration,
     transition: dir.transition, seed: dir.seed,
   }
   console.log(`\n🎨 Creative direction: ${dir.name} — ${dir.tagline} (${dir.id} · voice ${voice.name} · ${music} @ ${bpm} BPM)`)
@@ -278,21 +327,78 @@ async function buildOutputs(spec, outDir) {
 
   let scenes
   let fixedChanges = []
-  if (Array.isArray(spec.scenes) && spec.scenes.length > 0) {
+  let loadedStoryboard = null
+  let creativeBrief = null
+  let storyboardOptions = null
+  if (spec.storyboardPath) {
+    loadedStoryboard = JSON.parse(await readFile(resolve(spec.storyboardPath), 'utf8'))
+    console.log(`📋 Loaded editable storyboard from ${spec.storyboardPath}…`)
+    const rawScenes = Array.isArray(loadedStoryboard.scenes) ? loadedStoryboard.scenes : []
+    scenes = enrichScenesWithVisuals(rawScenes.map((s, i) => ({
+      ...s,
+      id: s.id || `scene-${i + 1}`,
+      role: s.role || (i === 0 ? 'Hook' : i === rawScenes.length - 1 ? 'CTA' : 'Point'),
+      text: String(s.narration || s.text || '').trim(),
+      narration: String(s.narration || s.text || '').trim(),
+      onScreenText: String(s.onScreenText || s.headline || '').trim(),
+      headline: String(s.onScreenText || s.headline || '').trim(),
+      visual: String(s.visual || s.goal || brief.idea).trim(),
+      themeId: s.themeId || theme,
+    })), { ...brief, isDemo: Boolean(spec.url || loadedStoryboard.mode !== 'short') })
+  } else if (Array.isArray(spec.scenes) && spec.scenes.length > 0) {
     console.log('✍️  Using custom scenes from spec…')
-    scenes = spec.scenes.map((s, i) => ({
+    scenes = enrichScenesWithVisuals(spec.scenes.map((s, i) => ({
       ...s,
       id: s.id || `scene-${i + 1}`,
       role: s.role || (i === 0 ? 'Hook' : i === spec.scenes.length - 1 ? 'CTA' : 'Point'),
-      text: String(s.text || '').trim(),
-      visual: String(s.visual || brief.idea).trim(),
+      text: String(s.narration || s.text || '').trim(),
+      visual: String(s.visual || s.goal || brief.idea).trim(),
       themeId: s.themeId || theme,
-    }))
+    })), { ...brief, isDemo: true })
+  } else if (pageInfo) {
+    console.log('🧱 Storyboarding from the captured webpage…')
+    scenes = buildPageStoryboard(pageInfo, { ...spec, idea: effectiveIdea }, { format, quality, rate })
+    scenes = scenes.map((s) => ({ ...s, themeId: theme }))
   } else {
-    console.log('✍️  Writing script…')
-    scenes = generateScript(brief, spec.hook || hooks[0])
-    console.log('🔍 Checking & fixing script…')
-    const fixed = fixScript(scenes, brief)
+    const repoDir = spec.cwd || process.cwd()
+    const pkg = await readFile(join(repoDir, 'package.json'), 'utf8').then((s) => JSON.parse(s)).catch(() => null)
+    const readme = await readFile(join(repoDir, 'README.md'), 'utf8').catch(() => '')
+    creativeBrief = generateCreativeBrief({ ...brief, url: spec.url }, {
+      repoName: pkg?.name || '',
+      description: pkg?.description || '',
+      pkgPath: pkg ? join(repoDir, 'package.json') : '',
+      readmePath: readme ? join(repoDir, 'README.md') : '',
+      readmeText: readme || '',
+      scripts: pkg?.scripts || null,
+    })
+    console.log('\n📝 Creative Brief:')
+    console.log(`   Audience : ${creativeBrief.audience.text} [${creativeBrief.audience.source}]`)
+    console.log(`   Pain     : ${creativeBrief.pain.text} [${creativeBrief.pain.source}]`)
+    console.log(`   Promise  : ${creativeBrief.promise.text} [${creativeBrief.promise.source}]`)
+    console.log(`   Proof    : ${creativeBrief.proof.text} [${creativeBrief.proof.source}]`)
+
+    const optsResult = generateStoryboardOptions(brief, creativeBrief, { format, quality, fps, voice: voice.id, brand: spec.brand })
+    storyboardOptions = optsResult
+    console.log('\n🎬 3 Scored Storyboard Options:')
+    for (const opt of optsResult.options) {
+      console.log(`   [${opt.index}] ${opt.title} (score ${opt.scores.overall}/100 · clarity ${opt.scores.clarity} · proof ${opt.scores.proof} · first3s ${opt.scores.first3s})`)
+      console.log(`       Hook: "${opt.hook}"`)
+    }
+
+    let pickedIdx = Number(spec.pick)
+    if (!(pickedIdx >= 1 && pickedIdx <= 3)) {
+      const best = [...optsResult.options].sort((a, b) => b.scores.overall - a.scores.overall)[0]
+      if (process.stdin.isTTY && process.stdout.isTTY && !spec.yes && !spec.nonInteractive) {
+        const ans = await getRl().question(`\n👉 Pick storyboard [1/2/3] (Enter for #${best.index}): `).catch(() => '')
+        const n = Number(String(ans || '').trim())
+        pickedIdx = (n >= 1 && n <= 3) ? n : best.index
+      } else {
+        pickedIdx = best.index
+      }
+    }
+    const chosen = optsResult.options.find((o) => o.index === pickedIdx) || optsResult.options[0]
+    console.log(`   ✅ Selected Option ${chosen.index}: ${chosen.title}`)
+    const fixed = fixScript(chosen.storyboard.scenes, brief)
     scenes = fixed.scenes.map((s) => ({ ...s, themeId: theme }))
     fixedChanges = fixed.changes
   }
@@ -303,6 +409,12 @@ async function buildOutputs(spec, outDir) {
 
   const social = socialCaption(brief, scenes[0]?.text || brief.idea)
   await mkdir(outDir, { recursive: true })
+  if (creativeBrief) {
+    await writeFile(join(outDir, 'creative-brief.json'), JSON.stringify(creativeBrief, null, 2))
+  }
+  if (storyboardOptions) {
+    await writeFile(join(outDir, 'storyboard-options.json'), JSON.stringify(storyboardOptions, null, 2))
+  }
 
   if (spec.photos === true && !spec.url) {
     scenes = scenes.map((s, i) => ({ ...s, imageSeed: `${slugify(brief.idea)}-${i}` }))
@@ -312,8 +424,27 @@ async function buildOutputs(spec, outDir) {
     if (Array.isArray(sc.liveCommands) && sc.liveCommands.length > 0) {
       console.log(`💻 Capturing live terminal output (${sc.liveCommands[0]})…`)
       sc.visualType = 'terminal'
+      sc.shot = 'terminal'
       sc.terminalLines = await captureTerminalCommands(sc.liveCommands, { cwd: spec.cwd || process.cwd() })
+      sc.evidence = { kind: 'terminal-output', source: String(sc.liveCommands[0]) }
     }
+  }
+
+  const storyboard = loadedStoryboard
+    ? { ...loadedStoryboard, scenes }
+    : createStoryboard(brief, scenes, { format, quality, fps, voice: voice.id, brand: spec.brand })
+  const sbCheck = validateStoryboard(storyboard, { mode, allowRepeatedShots: true })
+  if (!sbCheck.valid) {
+    throw new Error(`Storyboard validation failed:\n  - ${sbCheck.errors.join('\n  - ')}`)
+  }
+  if (sbCheck.warnings.length) {
+    console.log('   ⚠️ Storyboard warnings:')
+    sbCheck.warnings.forEach((w) => console.log(`      • ${w}`))
+  }
+  await writeFile(join(outDir, 'storyboard.json'), JSON.stringify(storyboard, null, 2))
+  if (spec.storyboardOnly) {
+    console.log(`📋 Storyboard saved to ${join(outDir, 'storyboard.json')}`)
+    return { outDir, storyboard, eval: { passed: true, checks: [] }, spec: { ...brief, format, voice: voice.id } }
   }
 
   // Voiceover clips (mixed into the video by the renderer/editor)
@@ -326,7 +457,7 @@ async function buildOutputs(spec, outDir) {
   if (voMode !== 'off') {
     try {
       console.log('🎙️  Recording voiceover…')
-      const gen = await generateClips(scenes, voice, { mode: voMode, outDir: voiceDir, apiKey: spec.elevenLabsKey })
+      const gen = await generateClips(scenes, { ...voice, rate }, { mode: voMode, outDir: voiceDir, apiKey: spec.elevenLabsKey, gapSec: typeDef.gapSec })
       if (gen && gen.clips.length) {
         voiceClips = gen.clips
         voiceDurations = snapToBeat
@@ -398,7 +529,10 @@ async function buildOutputs(spec, outDir) {
     badge,
     emojis,
     voiceover: voMode,
-    url: spec.url || undefined,
+    url: (spec.pageUrl ? undefined : (spec.url || undefined)),
+    pageUrl: spec.pageUrl || undefined,
+    html: spec.html || undefined,
+    page: pageInfo || undefined,
     cmd: spec.cmd || undefined,
     steps: spec.steps || undefined,
     displayUrl: spec.displayUrl || undefined,
@@ -442,7 +576,7 @@ async function buildOutputs(spec, outDir) {
   const captureDurations = voiceDurations.length === scenes.length
     ? voiceDurations
     : scenes.map((s) => estimateSeconds(s.text, rate))
-  if (spec.url) {
+  if (spec.url && !pageInfo) {
     console.log(`🎥 Recording live app (${spec.url}) via Playwright…`)
     const cap = await captureApp({
       url: spec.url,
@@ -472,7 +606,7 @@ async function buildOutputs(spec, outDir) {
       scenes, format, rate, clips: voiceClips, voiceDir, events: captureEvents,
       idea: brief.idea,
       appUrl: spec.displayUrl || (spec.url && !/localhost|127\.0\.0\.1/.test(spec.url) ? spec.url : ''),
-      captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, bpm, snapToBeat, layout,
+      captionStyle, theme, customTheme, background, frame, badge, emojis, music, bpm, snapToBeat, layout,
       quality, fps, logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
       design, defaultTransition: dir.transition, musicSeed: dir.seed,
@@ -488,7 +622,7 @@ async function buildOutputs(spec, outDir) {
       scenes, format, rate, clips: voiceClips, events: captureEvents, screenVideoPath,
       idea: brief.idea,
       appUrl: spec.displayUrl || (spec.url && !/localhost|127\.0\.0\.1/.test(spec.url) ? spec.url : ''),
-      captionStyle, theme, customTheme: spec.customTheme || null, background, frame, badge, emojis, music, bpm, snapToBeat, layout,
+      captionStyle, theme, customTheme, background, frame, badge, emojis, music, bpm, snapToBeat, layout,
       quality, fps, screenStartOffset,
       logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
@@ -517,7 +651,20 @@ async function buildOutputs(spec, outDir) {
   await writeFile(join(outDir, 'embed.html'), `<figure class="vidsmith-video">\n  <video controls playsinline poster="preview.png" src="${safeVideoFile}" style="width:100%;max-width:480px;border-radius:12px"></video>\n  <figcaption>${safeIdea}</figcaption>\n</figure>\n`)
   await writeFile(join(outDir, 'player.html'), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeIdea}</title><style>body{margin:0;background:#101014;color:#f4f4f5;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px}video{width:min(92vw,720px);border-radius:16px}h1{font-size:18px;text-align:center} .links{text-align:center;margin-top:12px} a{color:#ff4d24}</style></head><body><main><h1>${safeIdea}</h1><video controls playsinline poster="preview.png" src="${safeVideoFile}"></video><p class="links"><a href="script.txt">Script</a> · <a href="captions.srt">Captions (.srt)</a> · <a href="POSTING.md">Posting checklist</a></p></main></body></html>`)
 
-  const evalRes = await evaluateOutput(outDir)
+  let evalRes = await evaluateOutput(outDir)
+  if (!spec._visionFixed && evalRes.frames?.length) {
+    const vr = await visionReviewFrames(evalRes.frames, storyboard).catch(() => ({ available: false }))
+    if (vr.available && vr.fix && Number.isInteger(vr.fix.sceneIndex) && storyboard.scenes[vr.fix.sceneIndex]) {
+      console.log(`\n👁️  Vision review flagged Scene ${vr.fix.sceneIndex + 1} (${vr.issue}) — applying one storyboard fix…`)
+      const targetScene = storyboard.scenes[vr.fix.sceneIndex]
+      if (vr.fix.suggestedOnScreenText) {
+        targetScene.onScreenText = String(vr.fix.suggestedOnScreenText).trim()
+        targetScene.headline = targetScene.onScreenText
+      }
+      await writeFile(join(outDir, 'storyboard.json'), JSON.stringify(storyboard, null, 2))
+      return buildOutputs({ ...spec, storyboardPath: join(outDir, 'storyboard.json'), _visionFixed: true }, outDir)
+    }
+  }
   console.log('\n🔎 Evaluation:')
   for (const c of evalRes.checks) {
     const icon = c.status === 'PASS' ? '✅' : c.status === 'WARN' ? '⚠️' : '❌'
@@ -541,6 +688,42 @@ function execAsync(cmd, args, cwd) {
       else res(stdout)
     })
   })
+}
+
+export async function extractProductBrand(repoDir) {
+  if (!repoDir) return null
+  const cssFiles = ['src/index.css', 'src/App.css', 'src/styles/globals.css', 'app/globals.css', 'index.html']
+  let cssBlob = ''
+  for (const rel of cssFiles) {
+    const content = await readFile(join(repoDir, rel), 'utf8').catch(() => '')
+    if (content) cssBlob += '\n' + content
+  }
+  const bgMatch = cssBlob.match(/--(?:color-)?(?:bg|background|bone|paper|cream|surface)\s*:\s*(#[0-9a-fA-F]{3,8})/i)
+  const fgMatch = cssBlob.match(/--(?:color-)?(?:fg|foreground|ink|text)\s*:\s*(#[0-9a-fA-F]{3,8})/i)
+  const accentMatch = cssBlob.match(/--(?:color-)?(?:accent|signal|primary|brand)\s*:\s*(#[0-9a-fA-F]{3,8})/i)
+  const themeFontMatch = cssBlob.match(/--font-(?:display|sans)\s*:\s*([^;}\n]+)/i)
+  const fontMatch = themeFontMatch || cssBlob.match(/font-family\s*:\s*([^;}\n]+)/i)
+
+  let logo = ''
+  for (const rel of ['public/logo.svg', 'public/logo.png', 'public/favicon.svg', 'public/favicon.png', 'src/assets/logo.svg', 'src/assets/logo.png']) {
+    try {
+      const st = await stat(join(repoDir, rel))
+      if (st.size > 0) { logo = join(repoDir, rel); break }
+    } catch { /* try next */ }
+  }
+
+  const hasColors = Boolean(bgMatch || fgMatch || accentMatch)
+  const theme = hasColors ? {
+    ...(bgMatch ? { bg: bgMatch[1] } : {}),
+    ...(fgMatch ? { fg: fgMatch[1] } : {}),
+    ...(accentMatch ? { accent: accentMatch[1] } : {}),
+  } : null
+  const rawFont = fontMatch ? fontMatch[1].trim() : ''
+  const fontFamily = rawFont && !/system-ui|sans-serif|serif|monospace/i.test(rawFont)
+    ? `${rawFont}, "Segoe UI", system-ui, sans-serif`
+    : rawFont
+  if (!theme && !fontFamily && !logo) return null
+  return { theme, fontFamily, logo }
 }
 
 export async function inspectRepoForSpec(repoDir, fallbackIdea = '') {
@@ -655,6 +838,28 @@ async function main() {
     return
   }
 
+  if (cmd === 'critique') {
+    if (!positional) { console.error('Usage: node cli.js critique <output-dir> [--no-rerender]'); closeRl(); process.exit(1) }
+    closeRl()
+    const absDir = resolve(positional)
+    const proj = await readFile(join(absDir, 'project.json'), 'utf8').then((s) => JSON.parse(s)).catch(() => null)
+    const report = await critiqueOutput(absDir, {
+      rerender: flags['no-rerender'] !== 'true',
+      rerenderFn: proj?.spec ? async (_sb, sbPath) => buildOutputs({ ...proj.spec, storyboardPath: sbPath }, absDir) : null,
+    })
+    console.log(`\n🎬 Editorial Critique (${report.framesSampled} frames @ 1fps): ${report.passed ? 'PASS' : 'NEEDS WORK'} (tech=${report.technicalPassed ? 'PASS' : 'FAIL'}, high=${report.highCount}, med=${report.medCount})`)
+    console.log(`   Dimensions: hook=${report.dimensions.hook} · readability=${report.dimensions.readability} · proof=${report.dimensions.productProof} · variety=${report.dimensions.variety} · pacing=${report.dimensions.pacing}`)
+    for (const p of report.problems) {
+      console.log(`   [${p.timestamp}] (${p.severity.toUpperCase()} · ${p.dimension}) ${p.problem}`)
+      if (p.fix) console.log(`      → Fix: ${p.fix.reason}`)
+    }
+    if (report.fixesApplied.length) {
+      console.log(`\n   ✏️  Applied ${report.fixesApplied.length} fix(es) to storyboard.json${report.rerendered ? ' and re-rendered once' : ''}.`)
+    }
+    if (!report.passed) process.exit(1)
+    return
+  }
+
   if (cmd === 'review') {
     if (!positional) { console.error('Usage: node cli.js review <output-dir>'); closeRl(); process.exit(1) }
     closeRl()
@@ -708,7 +913,7 @@ async function main() {
       audience: flags.audience || 'developers and creators',
       platform: flags.platform || 'YouTube',
       format: flags.format || '16:9',
-      lengthSec: Number(flags.length || flags.lengthSec) || 30,
+      lengthSec: (flags.length || flags.lengthSec) ? Number(flags.length || flags.lengthSec) : undefined,
       mode: demoMode,
       voice: flags.voice || 'auto',
       accent: flags.accent || '',
@@ -750,6 +955,55 @@ async function main() {
     return
   }
 
+  if (cmd === 'page') {
+    let repoDir = flags.cwd ? resolve(flags.cwd) : process.cwd()
+    let idea = flags.idea || ''
+    if (flags.repo) {
+      repoDir = resolve(flags.repo)
+      const info = await inspectRepoForSpec(repoDir, flags.idea)
+      if (!idea) idea = info.idea
+    }
+    const spec = {
+      idea,
+      audience: flags.audience || '',
+      platform: flags.platform || 'YouTube',
+      format: flags.format || '16:9',
+      lengthSec: (flags.length || flags.lengthSec) ? Number(flags.length || flags.lengthSec) : undefined,
+      mode: 'webpage',
+      voice: flags.voice || 'auto',
+      accent: flags.accent || '',
+      gender: flags.gender || '',
+      vibe: flags.vibe || flags.direction || 'auto',
+      seed: flags.seed,
+      theme: flags.theme || undefined,
+      frame: flags.frame || undefined,
+      background: flags.background || flags.bg || undefined,
+      layout: flags.layout || undefined,
+      quality: flags.quality || '720p',
+      fps: Number(flags.fps) || 30,
+      tone: flags.tone || 'clear and confident',
+      goal: flags.goal || 'Get people to try it',
+      captionStyle: flags.captionStyle || flags.captions || undefined,
+      music: flags.music || undefined,
+      badge: flags.badge === 'true',
+      emojis: flags.emojis === 'true',
+      cmd: flags.cmd || undefined,
+      cwd: repoDir,
+      bpm: flags.bpm !== undefined ? Number(flags.bpm) : undefined,
+      snapToBeat: flagTrue(flags, 'snap-beat'),
+      logo: flags.logo || undefined,
+      musicTrack: flags.musicTrack || undefined,
+      elevenLabsKey: flags['elevenlabs-key'] || flags.elevenLabsKey || undefined,
+    }
+    applyRenderFlags(spec, flags)
+    if (spec.url) { spec.pageUrl = spec.url; delete spec.url }
+    closeRl()
+    const slugSource = spec.idea || (spec.html ? spec.html.replace(/\.html?$/i, '') : '') || (spec.pageUrl ? spec.pageUrl.replace(/^https?:\/\//i, '') : '') || 'webpage'
+    const outDir = resolve(flags.out || join('vidsmith-output', slugify(slugSource)))
+    await runFormats(spec, outDir, flags['all-formats'] === 'true')
+    return
+  }
+
   if (cmd === 'run') {
     if (!positional) { console.error('Usage: node cli.js run <spec.json> [--all-formats] [--out DIR]'); closeRl(); process.exit(1) }
     const raw = JSON.parse(await readFile(positional, 'utf8'))
@@ -766,6 +1020,7 @@ async function main() {
 Usage:
   node cli.js create [--idea "..."] [--format 16:9|9:16|1:1|landscape|portrait|square] [--vibe auto|<id>|random] [--seed X] [--accent in|us|uk] [--gender male|female] [--voice priya] [--theme editorial-light|clean-dark|warm-paper|forest-ink|slate-blue|custom|none] [--frame clean|none|minimal|browser|cinema|brutal|print|terminal] [--bg solid|subtle-gradient|paper|stripes|dots|scanlines|blueprint|gradient-mesh|vignette|sunburst|blocks|none] [--yes] [--all-formats] [--out DIR]
   node cli.js demo (--url http://localhost:5173 | --repo <github-url>) [--cmd "npm run dev"] [--install] [--idea "..."] [--mode launch|hackathon|tutorial|walkthrough] [--format 16:9] [--vibe auto|<id>|random] [--seed X] [--all-formats] [--cwd DIR] [--out DIR]
+  node cli.js page [--url http://localhost:5173 [--cmd "npm run dev"] | --html landing.html | --repo DIR | --idea "Product — tagline"] [--format 16:9|9:16|1:1] [--vibe auto|<id>] [--seed X] [--all-formats] [--cwd DIR] [--out DIR]
   node cli.js run spec.json [--vibe auto|<id>|random] [--out DIR] [--all-formats]
   node cli.js eval <output-dir>
   node cli.js review <output-dir>

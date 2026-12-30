@@ -1,10 +1,12 @@
 // Vidsmith renderer — headless Chromium composites scenes, live screen recording,
 // cursor & zoom, captions, optional ambient audio, and Web Audio voiceover into video.webm.
+import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { THEMES, estimateSeconds, themeById } from './brain.js'
-import { encodeFramesToMp4, synthesizeMusicWav } from './edit.js'
+import { encodeFramesToMp4, synthesizeMusicWav, synthesizeSfxEventsWav } from './edit.js'
+import { motionSystemInlineScript } from './motion.js'
 
 export function videoSize(format, quality = '720p') {
   const hd = String(quality).toLowerCase() === '1080p'
@@ -13,13 +15,30 @@ export function videoSize(format, quality = '720p') {
   return hd ? [1080, 1920] : [720, 1280]
 }
 
-function serveFile(filePath) {
+const MEDIA_MIME = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+}
+
+function mediaContentType(filePath, fallback = 'video/webm') {
+  const p = String(filePath || '').toLowerCase()
+  const dot = p.lastIndexOf('.')
+  return dot >= 0 ? (MEDIA_MIME[p.slice(dot)] || fallback) : fallback
+}
+
+function serveFile(filePath, contentType = null) {
+  const type = contentType || mediaContentType(filePath, 'video/webm')
+  const ext = type === 'image/png' ? '.png' : type === 'image/jpeg' ? '.jpg' : type.startsWith('image/') ? '.img' : '.webm'
   return new Promise((resolve, reject) => {
     const srv = createServer(async (req, res) => {
       try {
         const buf = await readFile(filePath)
         const headers = {
-          'Content-Type': 'video/webm',
+          'Content-Type': type,
           'Accept-Ranges': 'bytes',
           'Access-Control-Allow-Origin': '*',
         }
@@ -53,7 +72,7 @@ function serveFile(filePath) {
     srv.on('error', reject)
     srv.listen(0, '127.0.0.1', () => {
       const addr = srv.address()
-      resolve({ url: `http://127.0.0.1:${addr.port}/screen.webm`, close: () => srv.close() })
+      resolve({ url: `http://127.0.0.1:${addr.port}/media${ext}`, close: () => srv.close() })
     })
   })
 }
@@ -82,6 +101,8 @@ function pageHtml({
   clips = [],
   events = [],
   screenVideoUrl = '',
+  customClipUrls = {},
+  customImageUrls = {},
   idea = '',
   appUrl = '',
   captionStyle = 'clean',
@@ -117,6 +138,8 @@ function pageHtml({
     activeTheme: resolvedTheme,
     events,
     screenVideoUrl,
+    customClipUrls,
+    customImageUrls,
     idea,
     appUrl,
     captionStyle,
@@ -146,12 +169,11 @@ window.__pct = 0; window.__done = false;
 const themeById = (id) => CFG.themes.find(t => t.id === id) || CFG.activeTheme || CFG.themes[0];
 function emojiFor(v){var s=String(v||'');var R=[[/money|rich|earn|business|startup|sales|profit/i,'💸'],[/health|fit|gym|doctor|yoga|weight|diet/i,'🏋️'],[/food|eat|recipe|cook|taste/i,'🍔'],[/tech|code|ai|software|phone|laptop|app|demo|studio/i,'💻'],[/love|relationship|marriage|date/i,'❤️'],[/travel|trip|flight|beach|mountain/i,'✈️'],[/study|school|exam|learn|student/i,'📚'],[/game|gaming/i,'🎮'],[/music|song/i,'🎵'],[/home|house/i,'🏠'],[/car|drive/i,'🚗'],[/fashion|style|beauty/i,'👗'],[/science|space/i,'🔬'],[/history|war|ancient/i,'🏛️']];for(var i=0;i<R.length;i++){if(R[i][0].test(s))return R[i][1];}return '🎬';}
 function est(text){var w=String(text||'').trim().split(/\\s+/).filter(Boolean).length;return Math.max(1.2,(w/150)*60/Math.max(0.5,CFG.rate));}
-function chunks(text,size){size=size||4;var ws=String(text||'').trim().split(/\\s+/).filter(Boolean);if(!ws.length)return [text];var n=Math.max(1,Math.ceil(ws.length/size));var per=Math.ceil(ws.length/n);var out=[];for(var i=0;i<ws.length;i+=per)out.push(ws.slice(i,i+per).join(' '));return out;}
+function chunks(text,size){size=size||4;var ws=String(text||'').trim().split(/\\s+/).filter(Boolean);if(!ws.length)return [text];var weak={a:1,an:1,the:1,on:1,in:1,at:1,to:1,of:1,'for':1,by:1,or:1,and:1,'with':1};var out=[];var i=0;while(i<ws.length){var end=Math.min(ws.length,i+size);for(var k=i+1;k<end;k++){if(/[,;:.!?]$/.test(ws[k-1])){end=k;break;}}while(end<ws.length&&weak[ws[end-1].toLowerCase().replace(/[^a-z]/g,'')]){end++;}out.push(ws.slice(i,end).join(' '));i=end;}if(out.length>1){var lastLen=out[out.length-1].split(/\\s+/).length;if(lastLen<=2&&ws.length>=4){out[out.length-2]+=' '+out[out.length-1];out.pop();}}return out;}
 function wrap(ctx,text,maxW){var words=String(text).split(/\\s+/).filter(Boolean);var lines=[];var line='';for(var i=0;i<words.length;i++){var t=line?line+' '+words[i]:words[i];if(ctx.measureText(t).width>maxW&&line){lines.push(line);line=words[i];}else line=t;}if(line)lines.push(line);return lines;}
 function rrPath(ctx,x,y,w,h,r){if(r<=0){ctx.rect(x,y,w,h);return;}ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
 function rr(ctx,x,y,w,h,r){ctx.beginPath();rrPath(ctx,x,y,w,h,r);}
-function easeOut(t){return 1-Math.pow(1-Math.min(1,Math.max(0,t)),3);}
-function easeInOut(t){t=Math.min(1,Math.max(0,t));return t<0.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;}
+${motionSystemInlineScript()}
 var D = CFG.design || {};
 function fam(kind){ return kind === 'mono' ? (D.monoFont || '"Consolas", "Courier New", monospace') : kind === 'body' ? (D.bodyFont || '"Segoe UI", system-ui, sans-serif') : (D.displayFont || '"Segoe UI", system-ui, sans-serif'); }
 function fontStr(size, weight, kind){ return (weight || 700) + ' ' + Math.max(8, Math.round(size)) + 'px ' + fam(kind); }
@@ -189,6 +211,8 @@ const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 let screenVid = null;
 let logoImg = null;
+let customVids = {};
+let customImgs = {};
 
 function seedNum(s){
   var h = 2166136261;
@@ -254,10 +278,53 @@ function preloadMedia(){
       v.loop = false;
       v.src = CFG.screenVideoUrl;
       var timer = setTimeout(function(){ resolve(); }, 10000);
-      v.onloadeddata = function(){ screenVid = v; clearTimeout(timer); resolve(); };
+      v.onloadeddata = function(){
+        screenVid = v;
+        if (CFG.screenStartOffset > 0) {
+          var seekDone = false;
+          var sTimer = setTimeout(function(){ if (!seekDone) { seekDone = true; clearTimeout(timer); resolve(); } }, 2000);
+          v.onseeked = function(){ if (!seekDone) { seekDone = true; clearTimeout(sTimer); clearTimeout(timer); resolve(); } };
+          try { v.currentTime = CFG.screenStartOffset; } catch(e) { clearTimeout(sTimer); clearTimeout(timer); resolve(); }
+        } else {
+          clearTimeout(timer);
+          resolve();
+        }
+      };
       v.onerror = function(){ clearTimeout(timer); resolve(); };
       v.load();
     }));
+  }
+  if (CFG.customClipUrls && typeof CFG.customClipUrls === 'object') {
+    Object.keys(CFG.customClipUrls).forEach(function(key){
+      var u = CFG.customClipUrls[key];
+      if (!u) return;
+      jobs.push(new Promise(function(resolve){
+        var v = document.createElement('video');
+        v.crossOrigin = 'anonymous';
+        v.muted = true;
+        v.playsInline = true;
+        v.loop = true;
+        v.src = u;
+        var timer = setTimeout(function(){ resolve(); }, 10000);
+        v.onloadeddata = function(){ customVids[key] = v; clearTimeout(timer); resolve(); };
+        v.onerror = function(){ clearTimeout(timer); resolve(); };
+        v.load();
+      }));
+    });
+  }
+  if (CFG.customImageUrls && typeof CFG.customImageUrls === 'object') {
+    Object.keys(CFG.customImageUrls).forEach(function(key){
+      var u = CFG.customImageUrls[key];
+      if (!u) return;
+      jobs.push(new Promise(function(resolve){
+        var im = new Image();
+        im.crossOrigin = 'anonymous';
+        var timer = setTimeout(function(){ resolve(); }, 12000);
+        im.onload = function(){ customImgs[key] = im; clearTimeout(timer); resolve(); };
+        im.onerror = function(){ clearTimeout(timer); resolve(); };
+        im.src = u;
+      }));
+    });
   }
   return Promise.all(jobs);
 }
@@ -289,91 +356,122 @@ function activeCueFor(sceneIdx, local, dur, text, maxWords){
   return { text: chunkText, wIdx: wIdx };
 }
 
+function layoutCaption(words, fontSize, weight, capKind, cs, maxW){
+  ctx.font = fontStr(fontSize, weight, capKind);
+  var spaceW = ctx.measureText(' ').width * 1.15;
+  var padX = fontSize * (cs === 'boxed' ? 0.85 : 0.7);
+  var maxTextW = Math.max(48, maxW - padX * 2);
+  var widths = words.map(function(w){ return ctx.measureText(w).width; });
+  var lines = [], cur = [], curW = 0;
+  for (var i=0; i<words.length; i++){
+    var w = widths[i];
+    var add = cur.length ? spaceW + w : w;
+    if (cur.length && curW + add > maxTextW) {
+      lines.push({ items: cur, width: curW });
+      cur = []; curW = 0; add = w;
+    }
+    cur.push({ word: words[i], width: w, idx: i });
+    curW += add;
+  }
+  if (cur.length) lines.push({ items: cur, width: curW });
+  return { fontSize: fontSize, spaceW: spaceW, padX: padX, lines: lines };
+}
+
 function drawCaption(chunkStr, activeWordIdx, theme, isLandscape){
   var cs = CFG.captionStyle || 'clean';
   if (!chunkStr || cs === 'off' || cs === 'none') return;
   var words = chunkStr.split(/\\s+/).filter(Boolean);
   if (!words.length) return;
   var capKind = (cs === 'bold' || cs === 'boxed') ? 'display' : 'body';
-  var baseSize = Math.round(isLandscape ? CFG.H * 0.038 : CFG.W * 0.038);
+  var baseSize = Math.round(isLandscape ? CFG.H * 0.038 : CFG.W * 0.052);
   var weight = cs === 'bold' ? Math.max(700, Number(D.displayWeight) || 800)
     : cs === 'boxed' ? Math.max(700, Number(D.displayWeight) || 700)
       : 600;
   ctx.save();
   resetTracking();
-  var fontSize = baseSize, spaceW = 0, widths = [], totalW = 0, padX = 0;
-  for (var attempt = 0; attempt < 5; attempt++) {
-    ctx.font = fontStr(fontSize, weight, capKind);
-    spaceW = ctx.measureText(' ').width * 1.15;
-    widths = words.map(function(w){ return ctx.measureText(w).width; });
-    totalW = widths.reduce(function(a,b){ return a + b; }, 0) + spaceW * Math.max(0, words.length - 1);
-    padX = fontSize * (cs === 'boxed' ? 0.85 : 0.7);
-    if (totalW + padX * 2 <= CFG.W * 0.92 || fontSize <= 12) break;
+  var maxW = CFG.W * 0.92;
+  var fontSize = baseSize;
+  var layout = null;
+  for (var attempt = 0; attempt < 16; attempt++) {
+    layout = layoutCaption(words, fontSize, weight, capKind, cs, maxW);
+    if (layout.lines.length <= 2 || fontSize <= 13) break;
     fontSize = Math.max(12, Math.floor(fontSize * 0.9));
   }
-  var boxH = fontSize * 1.65;
-  var boxY = CFG.H - (isLandscape ? CFG.H * 0.075 : CFG.H * 0.11);
+  var spaceW = layout.spaceW, padX = layout.padX, lines = layout.lines;
+  var widest = 0;
+  for (var li=0; li<lines.length; li++) widest = Math.max(widest, lines[li].width);
+  var boxW = Math.min(CFG.W * 0.96, widest + padX * 2);
+  var lineH = fontSize * 1.24;
+  var padY = fontSize * 0.42;
+  var boxH = padY * 2 + lineH * lines.length;
+  var bottomGap = isLandscape ? CFG.H * 0.075 : CFG.H * 0.10;
+  var boxTop = CFG.H - bottomGap - boxH;
+  var boxX = CFG.W / 2 - boxW / 2;
   var rad = (D.cardStyle === 'brutal' || D.cardStyle === 'sharp') ? 0 : (D.cardStyle === 'editorial' ? 3 : (cs === 'minimal' ? 4 : 10));
   var accentInk = isDarkColor(theme.accent) ? '#ffffff' : '#0b0b0c';
 
   if (cs === 'clean') {
     ctx.fillStyle = 'rgba(15, 15, 18, 0.78)';
-    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, rad);
+    rr(ctx, boxX, boxTop, boxW, boxH, rad);
     ctx.fill();
   } else if (cs === 'minimal') {
     ctx.fillStyle = 'rgba(15, 15, 18, 0.62)';
-    rr(ctx, CFG.W/2 - totalW/2 - padX*0.8, boxY - boxH*0.72, totalW + padX*1.6, boxH, rad);
+    rr(ctx, boxX, boxTop, boxW, boxH, rad);
     ctx.fill();
   } else if (cs === 'boxed') {
     ctx.fillStyle = theme.accent;
-    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, rad);
+    rr(ctx, boxX, boxTop, boxW, boxH, rad);
     ctx.fill();
     if (D.cardStyle === 'brutal') {
       ctx.strokeStyle = theme.fg; ctx.lineWidth = 3; ctx.stroke();
     }
   } else if (cs === 'neon') {
-    ctx.fillStyle = 'rgba(8, 6, 18, 0.55)';
-    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, rad);
+    ctx.fillStyle = 'rgba(10, 10, 14, 0.84)';
+    rr(ctx, boxX, boxTop, boxW, boxH, rad);
     ctx.fill();
     ctx.shadowColor = theme.accent;
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 14;
   } else {
-    // bold
     ctx.fillStyle = 'rgba(14, 14, 18, 0.88)';
-    rr(ctx, CFG.W/2 - totalW/2 - padX, boxY - boxH*0.72, totalW + padX*2, boxH, rad);
+    rr(ctx, boxX, boxTop, boxW, boxH, rad);
     ctx.fill();
   }
 
-  var x = CFG.W/2 - totalW/2;
-  ctx.textAlign = 'left';
   ctx.font = fontStr(fontSize, weight, capKind);
-  for (var i=0; i<words.length; i++){
-    var isActive = (i === activeWordIdx);
-    if (isActive && cs === 'bold') {
-      ctx.fillStyle = theme.accent;
-      rr(ctx, x - 5, boxY - fontSize*0.82, widths[i] + 10, fontSize*1.08, 5);
-      ctx.fill();
-      ctx.fillStyle = accentInk;
-    } else if (isActive && cs === 'clean') {
-      ctx.fillStyle = '#ffffff';
-    } else if (cs === 'boxed') {
-      if (isActive) {
-        ctx.fillStyle = accentInk;
-        rr(ctx, x - 5, boxY - fontSize*0.82, widths[i] + 10, fontSize*1.08, 4);
-        ctx.fill();
+  ctx.textAlign = 'left';
+  for (var l=0; l<lines.length; l++) {
+    var items = lines[l].items;
+    var baseY = boxTop + padY + fontSize * 0.96 + lineH * l;
+    var x = CFG.W / 2 - lines[l].width / 2;
+    for (var i=0; i<items.length; i++) {
+      var it = items[i];
+      var isActive = (it.idx === activeWordIdx);
+      if (isActive && cs === 'bold') {
         ctx.fillStyle = theme.accent;
-      } else {
+        rr(ctx, x - 5, baseY - fontSize * 0.86, it.width + 10, fontSize * 1.1, 5);
+        ctx.fill();
         ctx.fillStyle = accentInk;
+      } else if (isActive && cs === 'clean') {
+        ctx.fillStyle = '#ffffff';
+      } else if (cs === 'boxed') {
+        if (isActive) {
+          ctx.fillStyle = accentInk;
+          rr(ctx, x - 5, baseY - fontSize * 0.86, it.width + 10, fontSize * 1.1, 4);
+          ctx.fill();
+          ctx.fillStyle = theme.accent;
+        } else {
+          ctx.fillStyle = accentInk;
+        }
+      } else if (cs === 'neon') {
+        ctx.fillStyle = isActive ? '#ffffff' : 'rgba(255,255,255,0.78)';
+      } else if (cs === 'minimal') {
+        ctx.fillStyle = isActive ? theme.accent : 'rgba(255,255,255,0.82)';
+      } else {
+        ctx.fillStyle = cs === 'clean' ? 'rgba(255,255,255,0.72)' : '#f4f4f5';
       }
-    } else if (cs === 'neon') {
-      ctx.fillStyle = isActive ? '#ffffff' : theme.fg;
-    } else if (cs === 'minimal') {
-      ctx.fillStyle = isActive ? theme.accent : 'rgba(255,255,255,0.82)';
-    } else {
-      ctx.fillStyle = cs === 'clean' ? 'rgba(255,255,255,0.72)' : '#f4f4f5';
+      ctx.fillText(it.word, x, baseY);
+      x += it.width + spaceW;
     }
-    ctx.fillText(words[i], x, boxY);
-    x += widths[i] + spaceW;
   }
   ctx.restore();
 }
@@ -588,10 +686,15 @@ function drawCursor(cx, cy, clickProgress, accent){
   ctx.translate(cx, cy);
   if (clickProgress > 0 && clickProgress < 1) {
     ctx.strokeStyle = accent;
-    ctx.globalAlpha = 1 - clickProgress;
+    ctx.globalAlpha = (1 - clickProgress) * 0.85;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.arc(0, 0, 8 + clickProgress * 24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = (1 - clickProgress) * 0.45;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 4 + clickProgress * 38, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
@@ -614,29 +717,42 @@ function drawCursor(cx, cy, clickProgress, accent){
   ctx.restore();
 }
 
-function computeCameraAndCursor(screenElapsed){
+function computeCameraAndCursor(screenElapsed, shotKind){
   var zoom = 1.0, fx = 0.5, fy = 0.5;
   var curX = 0.5, curY = 0.5, clickProg = -1, spot = null;
   var evs = CFG.events || [];
+  var allowFocusZoom = shotKind !== 'full-bleed-ui';
+  var lastEv = null;
+  for (var j=0; j<evs.length; j++){
+    if (evs[j].time <= screenElapsed) lastEv = evs[j];
+    else break;
+  }
+  if (lastEv) { curX = lastEv.nx; curY = lastEv.ny; }
   for (var i=0; i<evs.length; i++){
     var e = evs[i];
     var dt = screenElapsed - e.time;
-    if (dt >= -0.7 && dt <= 2.4) {
+    if (dt >= -0.65 && dt <= 2.2) {
       var prev = i > 0 ? evs[i - 1] : { nx: 0.5, ny: 0.5 };
-      var glide = easeInOut((dt + 0.7) / 0.7);
+      var glide = easeInOut(Math.min(1, Math.max(0, (dt + 0.65) / 0.65)));
       curX = prev.nx + (e.nx - prev.nx) * glide;
       curY = prev.ny + (e.ny - prev.ny) * glide;
-      if (dt >= 0 && dt <= 0.45) clickProg = dt / 0.45;
-      if (e.kind === 'focus' && e.nw && e.nh && dt >= 0 && dt <= 2.2) {
-        var sa = Math.min(1, dt * 4) * (dt > 1.8 ? (2.2 - dt) / 0.4 : 1);
+      if (e.kind === 'click' && dt >= 0 && dt <= 0.45) clickProg = dt / 0.45;
+      if (allowFocusZoom && e.kind === 'focus' && e.nw && e.nh && dt >= 0 && dt <= 2.0) {
+        var sa = Math.min(1, dt * 4) * (dt > 1.6 ? (2.0 - dt) / 0.4 : 1);
         spot = { nx: e.nx, ny: e.ny, nw: e.nw, nh: e.nh, alpha: Math.max(0, sa) };
       }
-      var zIn = dt < 0 ? easeInOut((dt + 0.45) / 0.45) : (dt < 1.6 ? 1 : 1 - easeInOut((dt - 1.6) / 0.8));
-      var zAmt = Math.max(0, Math.min(1, zIn));
-      if (zAmt > 0.01) {
-        zoom = 1 + 0.22 * zAmt;
-        fx = 0.5 + (e.nx - 0.5) * zAmt;
-        fy = 0.5 + (e.ny - 0.5) * zAmt;
+      if (allowFocusZoom) {
+        var zIn = dt < 0 ? easeInOut((dt + 0.45) / 0.45) : (dt < 1.45 ? 1 : 1 - easeInOut((dt - 1.45) / 0.75));
+        var zAmt = Math.max(0, Math.min(1, zIn));
+        if (zAmt > 0.01) {
+          var boxSize = Math.max(e.nw || 0.25, e.nh || 0.25);
+          var targetBoost = boxSize < 0.18 ? 0.24 : (boxSize < 0.4 ? 0.18 : 0.12);
+          zoom = 1 + targetBoost * zAmt;
+          var safeFx = Math.max(0.28, Math.min(0.72, e.nx));
+          var safeFy = Math.max(0.24, Math.min(0.76, e.ny));
+          fx = 0.5 + (safeFx - 0.5) * zAmt;
+          fy = 0.5 + (safeFy - 0.5) * zAmt;
+        }
       }
       break;
     }
@@ -708,39 +824,53 @@ function drawTitleDecoration(kind, padX, y, fullW, center, theme, titleSize){
 
 function drawTitleCard(active, isOutro, local, theme, isLand){
   var anim = easeOut(Math.min(1, local * 2.4));
+  var drift = 1 + 0.045 * Math.min(1, local / 5);
   ctx.save();
   ctx.globalAlpha = anim;
+  ctx.translate(CFG.W / 2, CFG.H / 2);
+  ctx.scale(drift, drift);
+  ctx.translate(-CFG.W / 2, -CFG.H / 2);
   var padX = isLand ? CFG.W * 0.11 : CFG.W * 0.09;
   var maxW = CFG.W - padX * 2;
-  var titleSize = isLand ? 52 : 56;
+  var scale = isLand ? (CFG.W / 1280) : (CFG.W / 720);
+  var titleSize = Math.round((isLand ? 52 : 56) * scale);
+  if (isLand && CFG.W >= 1920) titleSize = Math.max(72, titleSize);
+  var bodySize = Math.round((isLand ? 24 : 28) * scale);
+  if (isLand && CFG.W >= 1920) bodySize = Math.max(32, bodySize);
   var isRawBlack = (CFG.background === 'none' || theme.id === 'none');
   var fgColor = (isRawBlack && isDarkColor(theme.fg)) ? '#ffffff' : theme.fg;
   var mutedColor = (isRawBlack && isDarkColor(theme.fg)) ? '#a1a1aa' : theme.muted;
   var alignCenter = D.titleAlign === 'center';
   var anchorX = alignCenter ? CFG.W / 2 : padX;
 
-  var mainCopy = upperCopy(isOutro ? active.text : (CFG.idea || active.text));
+  var mainCopy = upperCopy(isOutro ? active.text : (active.onScreenText || active.headline || CFG.idea || active.text));
   setTracking();
   ctx.font = fontStr(titleSize, D.displayWeight || 700, 'display');
   var titleLines = wrap(ctx, mainCopy, maxW).slice(0, 3);
 
-  ctx.font = fontStr(isLand ? 24 : 28, D.bodyWeight || 500, 'body');
+  ctx.font = fontStr(bodySize, D.bodyWeight || 500, 'body');
   var subCopy = !isOutro ? active.text : (CFG.appUrl || '');
   var subLines = subCopy ? wrap(ctx, subCopy, maxW * 0.88).slice(0, 2) : [];
 
-  var totalTextH = titleLines.length * titleSize * 1.18 + (subLines.length ? 32 + subLines.length * (isLand ? 34 : 38) : 0);
+  var lineLead = Math.round(bodySize * 1.4);
+  var totalTextH = titleLines.length * titleSize * 1.18 + (subLines.length ? 32 * scale + subLines.length * lineLead : 0);
   var startY = (CFG.H - totalTextH) / 2 + titleSize * 0.38;
 
   if (logoImg) {
-    var logoX = alignCenter ? CFG.W / 2 - 24 : padX;
-    var logoY = startY - titleSize - 76;
+    var natW = logoImg.naturalWidth || logoImg.width || 48;
+    var natH = logoImg.naturalHeight || logoImg.height || 48;
+    var logoH = Math.round(44 * scale);
+    var logoW = Math.min(Math.round(260 * scale), Math.round(logoH * (natW / Math.max(1, natH))));
+    var logoX = alignCenter ? CFG.W / 2 - logoW / 2 : padX;
+    var logoY = startY - titleSize - logoH - Math.round(26 * scale);
     ctx.save();
-    rr(ctx, logoX, logoY, 48, 48, smallRadius() || 4);
+    rr(ctx, logoX, logoY, logoW, logoH, smallRadius() || 4);
     ctx.clip();
-    ctx.drawImage(logoImg, logoX, logoY, 48, 48);
+    ctx.drawImage(logoImg, logoX, logoY, logoW, logoH);
     ctx.restore();
+  } else {
+    drawTitleDecoration(D.decoration || 'rule', padX, startY - titleSize - 20, maxW, alignCenter, theme, titleSize);
   }
-  drawTitleDecoration(D.decoration || 'rule', padX, startY - titleSize - 20, maxW, alignCenter, theme, titleSize);
 
   ctx.textAlign = alignCenter ? 'center' : 'left';
   ctx.fillStyle = fgColor;
@@ -755,11 +885,11 @@ function drawTitleCard(active, isOutro, local, theme, isLand){
 
   if (subLines.length) {
     ctx.fillStyle = mutedColor;
-    ctx.font = fontStr(isLand ? 24 : 28, D.bodyWeight || 500, 'body');
+    ctx.font = fontStr(bodySize, D.bodyWeight || 500, 'body');
     var hy = ty + 14;
     for (var h=0; h<subLines.length; h++){
       ctx.fillText(subLines[h], anchorX, hy);
-      hy += (isLand ? 34 : 38);
+      hy += lineLead;
     }
   }
   ctx.restore();
@@ -821,56 +951,109 @@ function drawCardShell(x, y, w, h, theme, accent, isTerminal){
   return fill;
 }
 
-function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
+function deriveDiagramNodes(active){
+  if (Array.isArray(active.nodes) && active.nodes.length) return active.nodes.slice(0, 4);
+  if (Array.isArray(active.diagram) && active.diagram.length) return active.diagram.slice(0, 4);
+  if (Array.isArray(active.bullets) && active.bullets.length >= 2) {
+    return active.bullets.slice(0, 4).map(function(b){ return String(b).split(/[:—-]/)[0].trim().slice(0, 18); });
+  }
+  return [];
+}
+
+function drawRichVisualCard(active, local, dur, theme, x, y, w, h, opts){
+  opts = opts || {};
   var vt = String(active.visualType || '').toLowerCase();
   var accent = active.accentColor || theme.accent;
   var fg = theme.fg;
   var cs = D.cardStyle || 'rounded';
   var isTerminal = vt === 'terminal';
   ctx.save();
-  drawCardShell(x, y, w, h, theme, accent, isTerminal);
-  var padL = cs === 'sharp' ? 28 : 24;
-  if (cs === 'terminal') {
-    ctx.fillStyle = theme.muted || fg;
+  if (!opts.hideShell) drawCardShell(x, y, w, h, theme, accent, isTerminal);
+  var padL = opts.hideShell ? 12 : (cs === 'sharp' ? 28 : 26);
+  if ((isTerminal || cs === 'terminal') && !opts.hideShell) {
+    ctx.fillStyle = isTerminal ? '#8b949e' : (theme.muted || fg);
     ctx.font = fontStr(11, 600, 'mono');
     ctx.textAlign = 'left';
     resetTracking();
-    ctx.fillText(String(active.role || active.eyebrow || (isTerminal ? 'terminal' : 'card')).toUpperCase(), x + 16, y + 19);
+    var barLabel = String(active.eyebrow || active.role || (isTerminal ? 'shell · ~/workspace' : 'card')).toUpperCase();
+    ctx.fillText(barLabel, x + 18, y + 20);
+    if (isTerminal) {
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.28;
+      ctx.fillRect(x + 14, y + 29, w - 28, 1);
+      ctx.globalAlpha = 1;
+    }
   }
 
   if (vt === 'terminal') {
     var termItems = Array.isArray(active.terminalLines) && active.terminalLines.length
       ? active.terminalLines
-      : (Array.isArray(active.commands) && active.commands.length ? active.commands : [active.text || 'npm run video']).map(function(c){ return { kind: 'cmd', text: String(c) }; });
+      : (Array.isArray(active.commands) && active.commands.length
+        ? active.commands.map(function(c){ return { kind: 'cmd', text: String(c) }; })
+        : (Array.isArray(active.terminal) && active.terminal.length
+          ? active.terminal.map(function(line){
+              var s = String(line || '').trim();
+              if (s.indexOf('$ ') === 0) return { kind: 'cmd', text: s.slice(2) };
+              if (/blocked|killed|error|fail|leak/i.test(s)) return { kind: 'err', text: s };
+              if (/pass|ok|done|verified/i.test(s)) return { kind: 'ok', text: s };
+              return { kind: 'out', text: s };
+            })
+          : []));
+    if (!termItems.length) {
+      vt = 'text-mask';
+    } else {
     var totalChars = termItems.reduce(function(n, item){ return n + String(item.text).length; }, 0);
-    var shownChars = Math.floor(Math.min(1, local / Math.max(1.0, dur * 0.72)) * totalChars);
-    var termSize = Math.max(13, Math.min(17, Math.round(w / 46)));
+    var shownChars = Math.floor(Math.min(1, local / Math.max(0.7, dur * 0.52)) * totalChars);
+    var termSize = Math.max(14, Math.min(21, Math.floor((h - 76) / Math.max(3, termItems.length) * 0.40)));
     ctx.font = fontStr(termSize, 600, 'mono');
     ctx.textAlign = 'left';
     resetTracking();
-    var cy = y + (cs === 'terminal' ? 58 : 47);
+    var lineStep = Math.max(termSize + 12, Math.min(44, (h - 76) / Math.max(2, termItems.length + 1)));
+    var cy = y + (opts.hideShell ? 32 : 64);
     var acc = 0;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x + 8, y + 8, w - 16, h - 16); ctx.clip();
     for (var i = 0; i < termItems.length && cy < y + h - 18; i++) {
       var item = termItems[i];
       var line = String(item.text || '');
       var take = Math.max(0, Math.min(line.length, shownChars - acc));
       acc += line.length;
       if (take <= 0 && i > 0) break;
+      ctx.fillStyle = 'rgba(148,163,184,0.45)';
+      ctx.fillText(String(i + 1).padStart(2, '0'), x + padL, cy);
+      var codeX = x + padL + termSize * 1.9;
+      var maxCodeW = Math.max(120, (x + w - 22) - (codeX + termSize * 1.2));
+      var visible = line.slice(0, take) + (take < line.length && item.kind === 'cmd' ? '_' : '');
+      var wrapped = wrap(ctx, visible, maxCodeW).slice(0, 2);
       if (item.kind === 'cmd') {
         ctx.fillStyle = accent;
-        ctx.fillText('$', x + padL, cy);
-        ctx.fillStyle = '#f2f7f3';
-        ctx.fillText(line.slice(0, take) + (take < line.length ? '_' : ''), x + padL + 24, cy);
+        ctx.fillText('$', codeX, cy);
+        ctx.fillStyle = isTerminal || isDarkColor(theme.bg) ? '#f2f7f3' : fg;
+        for (var wi = 0; wi < wrapped.length && cy < y + h - 16; wi++) {
+          ctx.fillText(wrapped[wi], codeX + termSize * 1.1, cy);
+          if (wi + 1 < wrapped.length) cy += termSize + 8;
+        }
       } else {
-        ctx.fillStyle = item.kind === 'err' ? '#ff5d5d' : '#93a89b';
-        ctx.fillText(line.slice(0, take), x + padL, cy);
+        ctx.fillStyle = item.kind === 'err' ? '#ff6b6b' : (item.kind === 'ok' ? '#4ade80' : '#a1b5ab');
+        for (var wo = 0; wo < wrapped.length && cy < y + h - 16; wo++) {
+          ctx.fillText(wrapped[wo], codeX, cy);
+          if (wo + 1 < wrapped.length) cy += termSize + 8;
+        }
       }
-      cy += termSize + 11;
+      cy += lineStep;
     }
-  } else if (vt === 'diagram') {
-    var nodes = Array.isArray(active.nodes) && active.nodes.length ? active.nodes.slice(0, 4) : ['Client', 'API', 'Vector DB', 'LLM'];
-    var vertical = w < h * 1.7;
+    ctx.restore();
+    }
+  }
+  if (vt === 'diagram') {
+    var nodes = deriveDiagramNodes(active);
+    if (!nodes.length) {
+      vt = 'text-mask';
+    } else {
+    var vertical = w < h * 1.55;
     var nodeR = cs === 'glass' ? 18 : cs === 'paper' ? 8 : cs === 'rounded' ? 8 : cs === 'editorial' ? 2 : 0;
+    var pulseIdx = Math.min(nodes.length - 1, Math.floor((local / Math.max(0.8, dur * 0.85)) * nodes.length));
+    var signalProg = (local * 0.9) % 1;
     if (vertical) {
       var vpad = 24, vgap = 18;
       var nh = Math.min(64, (h - vpad * 2 - vgap * (nodes.length - 1)) / nodes.length);
@@ -878,21 +1061,22 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
       var totalH = nh * nodes.length + vgap * (nodes.length - 1);
       var y0 = y + (h - totalH) / 2;
       for (var vni = 0; vni < nodes.length; vni++) {
-        var vAppear = easeOut(Math.min(1, Math.max(0, (local - vni * 0.35) * 2.5)));
+        var vAppear = easeOut(Math.min(1, Math.max(0, (local - vni * 0.25) * 2.6)));
         if (vAppear <= 0.02) continue;
         var ny = y0 + vni * (nh + vgap);
         var nx = x + vpad;
+        var vHot = vni === pulseIdx || vni === nodes.length - 1;
         ctx.save();
         ctx.globalAlpha = vAppear;
-        ctx.fillStyle = vni === nodes.length - 1 ? accent : (theme.bg || '#f9fafb');
-        ctx.strokeStyle = fg; ctx.lineWidth = 2;
+        ctx.fillStyle = vHot ? accent : (theme.bg || '#f9fafb');
+        ctx.strokeStyle = vHot ? accent : fg; ctx.lineWidth = vHot ? 2.5 : 1.5;
         rr(ctx, nx, ny + (1 - vAppear) * 10, nw, nh, nodeR);
         ctx.fill(); ctx.stroke();
         var vLabel = String(nodes[vni]);
         var vfs = Math.min(17, Math.max(11, Math.round(nh * 0.32)));
         ctx.font = fontStr(vfs, 700, 'body');
-        while (ctx.measureText(vLabel).width > nw - 18 && vfs > 10) { vfs--; ctx.font = fontStr(vfs, 700, 'body'); }
-        ctx.fillStyle = vni === nodes.length - 1 ? (isDarkColor(accent) ? '#ffffff' : '#0b0b0c') : fg;
+        while (ctx.measureText(vLabel).width > nw - 24 && vfs > 10) { vfs--; ctx.font = fontStr(vfs, 700, 'body'); }
+        ctx.fillStyle = vHot ? (isDarkColor(accent) ? '#ffffff' : '#0b0b0c') : fg;
         ctx.textAlign = 'center';
         ctx.fillText(vLabel, nx + nw / 2, ny + nh / 2 + vfs * 0.35 + (1 - vAppear) * 10);
         if (vni < nodes.length - 1) {
@@ -904,51 +1088,216 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
       }
     } else {
       var pad = 26;
-      var gap = 22;
+      var gap = 24;
       var nwH = (w - pad * 2 - gap * (nodes.length - 1)) / nodes.length;
-      var nhH = Math.min(88, h - 80);
+      var nhH = Math.min(92, h - 84);
       var nyH = y + (h - nhH) / 2;
       for (var ni = 0; ni < nodes.length; ni++) {
-        var appear = easeOut(Math.min(1, Math.max(0, (local - ni * 0.35) * 2.5)));
+        var appear = easeOut(Math.min(1, Math.max(0, (local - ni * 0.25) * 2.6)));
         if (appear <= 0.02) continue;
         var nxH = x + pad + ni * (nwH + gap);
+        var hHot = ni === pulseIdx || ni === nodes.length - 1;
         ctx.save();
         ctx.globalAlpha = appear;
-        ctx.fillStyle = ni === nodes.length - 1 ? accent : (theme.bg || '#f9fafb');
-        ctx.strokeStyle = fg; ctx.lineWidth = 2;
+        ctx.fillStyle = hHot ? accent : (theme.bg || '#f9fafb');
+        ctx.strokeStyle = hHot ? accent : fg; ctx.lineWidth = hHot ? 2.5 : 1.5;
         rr(ctx, nxH, nyH + (1 - appear) * 14, nwH, nhH, nodeR);
         ctx.fill(); ctx.stroke();
+        ctx.font = fontStr(10, 700, 'mono');
+        ctx.fillStyle = hHot ? (isDarkColor(accent) ? 'rgba(255,255,255,0.72)' : 'rgba(11,11,12,0.65)') : (theme.muted || fg);
+        ctx.textAlign = 'left';
+        ctx.fillText('0' + (ni + 1), nxH + 10, nyH + 18 + (1 - appear) * 14);
         var hLabel = String(nodes[ni]);
-        var hfs = Math.min(16, Math.max(10, Math.round(nwH / 9)));
+        var hfs = Math.min(16, Math.max(10, Math.round(nwH / 8.5)));
         ctx.font = fontStr(hfs, 700, 'body');
         while (ctx.measureText(hLabel).width > nwH - 16 && hfs > 9) { hfs--; ctx.font = fontStr(hfs, 700, 'body'); }
-        ctx.fillStyle = ni === nodes.length - 1 ? (isDarkColor(accent) ? '#ffffff' : '#0b0b0c') : fg;
+        ctx.fillStyle = hHot ? (isDarkColor(accent) ? '#ffffff' : '#0b0b0c') : fg;
         ctx.textAlign = 'center';
-        ctx.fillText(hLabel, nxH + nwH / 2, nyH + nhH / 2 + hfs * 0.35 + (1 - appear) * 14);
+        ctx.fillText(hLabel, nxH + nwH / 2, nyH + nhH / 2 + hfs * 0.42 + (1 - appear) * 14);
         if (ni < nodes.length - 1) {
-          ctx.fillStyle = accent;
-          ctx.font = fontStr(Math.min(22, gap + 2), 800, 'body');
-          ctx.fillText('→', nxH + nwH + gap / 2, nyH + nhH / 2 + 7);
+          var ax = nxH + nwH + 4;
+          var ay = nyH + nhH / 2;
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + gap - 8, ay); ctx.stroke();
+          var dotX = ax + (gap - 8) * signalProg;
+          ctx.fillStyle = fg;
+          ctx.beginPath(); ctx.arc(dotX, ay, 3.2, 0, Math.PI * 2); ctx.fill();
         }
         ctx.restore();
       }
     }
-  } else if (vt === 'stat') {
-    var st = active.stat || { value: 94, suffix: '%', label: active.headline || 'Verified Output' };
+    }
+  }
+  if (vt === 'stat') {
+    var st = active.stat || null;
+    if (!st) {
+      vt = 'text-mask';
+    } else {
+    var targetVal = Number(st.value) || 0;
     var p = easeOut(Math.min(1, local / Math.max(0.8, dur * 0.55)));
-    var val = Math.round((Number(st.value) || 0) * p);
-    var statSize = Math.round(Math.min(88, Math.max(36, h * 0.32)));
+    var val = targetVal === 0 ? Math.max(0, Math.round((1 - p) * 18)) : Math.round(targetVal * p);
+    var statSize = Math.round(Math.min(82, Math.max(36, h * 0.30)));
+    var ringR = Math.round(Math.min(w, h) * 0.24);
+    var cxS = x + w / 2;
+    var cyS = y + h * 0.42;
+    ctx.save();
+    ctx.strokeStyle = theme.border || 'rgba(128,128,128,0.25)';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(cxS, cyS, ringR, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(cxS, cyS, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p); ctx.stroke();
+    ctx.restore();
     ctx.textAlign = 'center';
     ctx.fillStyle = accent;
     setTracking();
     ctx.font = fontStr(statSize, D.displayWeight || 800, 'display');
-    ctx.fillText(String(st.prefix || '') + val + String(st.suffix || ''), x + w / 2, y + h / 2 + statSize * 0.08);
+    ctx.fillText(String(st.prefix || '') + val + String(st.suffix || ''), cxS, cyS + statSize * 0.32);
     resetTracking();
-    ctx.fillStyle = theme.muted || fg;
-    ctx.font = fontStr(Math.max(14, Math.min(22, Math.round(h * 0.085))), 700, 'body');
-    ctx.fillText(String(st.label || ''), x + w / 2, y + h / 2 + statSize * 0.55 + 16);
-  } else if (vt === 'text-mask') {
-    var maskLabel = String(active.headline || active.text || 'VIDSMITH').toUpperCase();
+    ctx.fillStyle = fg;
+    ctx.font = fontStr(Math.max(16, Math.min(28, Math.round(h * 0.085))), 700, 'body');
+    var statLabel = String(st.label || '');
+    ctx.fillText(statLabel, cxS, cyS + ringR + 34);
+    var pills = Array.isArray(active.bullets) && active.bullets.length ? active.bullets.slice(0, 3) : statLabel.split(/\\s*[—+·]\\s*/).filter(Boolean).slice(0, 3);
+    if (pills.length > 1) {
+      var pillY = cyS + ringR + 54;
+      ctx.font = fontStr(12, 600, 'mono');
+      var totalPW = pills.reduce(function(n, s){ return n + ctx.measureText(String(s)).width + 26; }, -8);
+      var pxS = cxS - totalPW / 2;
+      for (var pi = 0; pi < pills.length; pi++) {
+        var pillAppeared = easeOut(Math.min(1, Math.max(0, (local - 0.35 - pi * 0.18) * 3)));
+        if (pillAppeared <= 0.05) continue;
+        var pt = String(pills[pi]);
+        var pw = ctx.measureText(pt).width + 18;
+        ctx.save();
+        ctx.globalAlpha = pillAppeared;
+        ctx.fillStyle = theme.bg || '#111111';
+        ctx.strokeStyle = accent; ctx.lineWidth = 1;
+        rr(ctx, pxS, pillY, pw, 24, 6); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = fg; ctx.textAlign = 'left';
+        ctx.fillText(pt, pxS + 9, pillY + 16);
+        ctx.restore();
+        pxS += pw + 8;
+      }
+    }
+    }
+  }
+  if (vt === 'checklist') {
+    var items = Array.isArray(active.bullets) && active.bullets.length ? active.bullets.slice(0, 4) : [];
+    if (!items.length) {
+      vt = 'text-mask';
+    } else {
+    var rowY = y + 22;
+    if (!opts.hideHeadline) {
+      ctx.fillStyle = accent;
+      ctx.font = fontStr(12, 700, 'mono');
+      ctx.textAlign = 'left';
+      ctx.fillText(String(active.eyebrow || active.role || 'CHECKLIST').toUpperCase(), x + 28, y + 36);
+      ctx.fillStyle = fg;
+      ctx.font = fontStr(Math.min(24, Math.max(16, Math.round(w / 24))), D.displayWeight || 800, 'display');
+      ctx.fillText(String(active.headline || ''), x + 28, y + 66);
+      rowY = y + 92;
+    }
+    var availH = (y + h - 22) - rowY;
+    var rowGap = 12;
+    var rowH = Math.min(68, Math.max(40, (availH - rowGap * Math.max(0, items.length - 1)) / Math.max(1, items.length)));
+    var itemFs = Math.max(15, Math.min(18, Math.round(rowH * 0.30)));
+    for (var ci = 0; ci < items.length; ci++) {
+      var cApp = easeOut(Math.min(1, Math.max(0, (local - ci * 0.25) * 2.8)));
+      if (cApp <= 0.02) continue;
+      var ry = rowY + ci * (rowH + rowGap) + (1 - cApp) * 10;
+      ctx.save();
+      ctx.globalAlpha = cApp;
+      ctx.fillStyle = opts.hideShell ? (theme.surface || '#ffffff') : (theme.bg || '#111111');
+      ctx.strokeStyle = theme.border || 'rgba(128,128,128,0.25)';
+      ctx.lineWidth = 1.5;
+      rr(ctx, x + 24, ry, w - 48, rowH, 10);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = accent;
+      ctx.font = fontStr(itemFs + 2, 800, 'body');
+      ctx.textAlign = 'left';
+      ctx.fillText('✓', x + 42, ry + rowH * 0.58);
+      ctx.fillStyle = fg;
+      ctx.font = fontStr(itemFs, 600, 'body');
+      ctx.fillText(String(items[ci]), x + 68, ry + rowH * 0.58);
+      ctx.restore();
+    }
+    }
+  }
+  if (vt === 'compare') {
+    var cmp = active.compare && typeof active.compare === 'object' ? active.compare : null;
+    var bItems = Array.isArray(active.beforeItems) && active.beforeItems.length
+      ? active.beforeItems.slice(0, 3)
+      : (cmp && cmp.before ? [String(cmp.before)] : []);
+    var aItems = Array.isArray(active.afterItems) && active.afterItems.length
+      ? active.afterItems.slice(0, 3)
+      : (cmp && cmp.after ? [String(cmp.after)] : []);
+    if (!bItems.length || !aItems.length) {
+      vt = 'text-mask';
+    } else {
+      var split = easeInOut(Math.min(1, local / Math.max(0.8, dur * 0.5)));
+      var divX = x + w * (0.82 - 0.32 * split);
+      var leftFill = isDarkColor(theme.bg) ? '#23232a' : '#e7e2d8';
+      var leftInk = isDarkColor(leftFill) ? '#f4f4f5' : '#111111';
+      var rightInk = isDarkColor(accent) ? '#ffffff' : '#0b0b0c';
+      ctx.save();
+      rr(ctx, x, y, w, h, opts.hideShell ? 0 : cardRadius());
+      ctx.clip();
+      var cmpFs = Math.max(15, Math.min(20, Math.round(h / 18)));
+      var cmpStep = Math.max(54, Math.min(78, (h - 110) / Math.max(1, Math.max(bItems.length, aItems.length))));
+      var halfMaxW = Math.max(120, w * 0.5 - 52);
+      // Left half (clipped at divider; settles at 50% width so text is never clipped)
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x, y, Math.max(0, divX - x), h); ctx.clip();
+      ctx.fillStyle = leftFill;
+      ctx.fillRect(x, y, divX - x, h);
+      ctx.fillStyle = leftInk;
+      ctx.font = fontStr(20, D.displayWeight || 800, 'display');
+      ctx.textAlign = 'left';
+      ctx.fillText(String(active.beforeLabel || 'BEFORE'), x + 28, y + 48);
+      ctx.font = fontStr(cmpFs, 600, 'body');
+      for (var bi = 0; bi < bItems.length; bi++) {
+        var bLines = wrap(ctx, '✕  ' + String(bItems[bi]), halfMaxW).slice(0, 2);
+        for (var bli = 0; bli < bLines.length; bli++) {
+          ctx.fillText(bLines[bli], x + 28, y + 104 + bi * cmpStep + bli * (cmpFs + 6));
+        }
+      }
+      ctx.restore();
+      // Right half (clipped at divider; settles at 50% width so text is never clipped)
+      ctx.save();
+      ctx.beginPath(); ctx.rect(divX, y, Math.max(0, x + w - divX), h); ctx.clip();
+      ctx.fillStyle = accent;
+      ctx.fillRect(divX, y, x + w - divX, h);
+      ctx.fillStyle = rightInk;
+      ctx.font = fontStr(20, D.displayWeight || 800, 'display');
+      ctx.textAlign = 'left';
+      var rightTextX = x + w * 0.5 + 24;
+      ctx.fillText(String(active.afterLabel || 'AFTER'), rightTextX, y + 48);
+      ctx.font = fontStr(cmpFs, 700, 'body');
+      for (var ai = 0; ai < aItems.length; ai++) {
+        var aLines = wrap(ctx, '✓  ' + String(aItems[ai]), halfMaxW).slice(0, 2);
+        for (var ali = 0; ali < aLines.length; ali++) {
+          ctx.fillText(aLines[ali], rightTextX, y + 104 + ai * cmpStep + ali * (cmpFs + 6));
+        }
+      }
+      ctx.restore();
+      // Divider line + handle placed in header band (never overlapping items)
+      ctx.fillStyle = fg;
+      ctx.fillRect(divX - 1.5, y, 3, h);
+      ctx.beginPath(); ctx.arc(divX, y + 42, 15, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = theme.bg || '#111111';
+      ctx.font = fontStr(13, 800, 'mono');
+      ctx.textAlign = 'center';
+      ctx.fillText('↔', divX, y + 47);
+      ctx.restore();
+    }
+  }
+  if (vt !== 'terminal' && vt !== 'diagram' && vt !== 'stat' && vt !== 'checklist' && vt !== 'compare') {
+    vt = 'text-mask';
+  }
+  if (vt === 'text-mask') {
+    var maskLabel = String(active.onScreenText || active.headline || active.text || '').toUpperCase();
     var mCanvas = document.createElement('canvas');
     mCanvas.width = Math.max(1, Math.round(w));
     mCanvas.height = Math.max(1, Math.round(h));
@@ -956,9 +1305,15 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
     mCtx.textAlign = 'center';
     mCtx.textBaseline = 'middle';
     try { mCtx.letterSpacing = D.displayTracking || '0px'; } catch(e) {}
-    var mSize = Math.round(Math.min(w * 0.17, h * 0.34, 132));
+    var mSize = Math.round(Math.min(w * 0.13, h * 0.26, 114));
     mCtx.font = fontStr(mSize, D.displayWeight || 900, 'display');
-    var mLines = wrap(mCtx, maskLabel, w * 0.86).slice(0, 2);
+    var mLines = wrap(mCtx, maskLabel, w * 0.80);
+    while ((mLines.length > 4 || mLines.length * mSize * 1.15 > h * 0.80) && mSize > 22) {
+      mSize -= 4;
+      mCtx.font = fontStr(mSize, D.displayWeight || 900, 'display');
+      mLines = wrap(mCtx, maskLabel, w * 0.80);
+    }
+    mLines = mLines.slice(0, 4);
     var mStartY = mCanvas.height / 2 - ((mLines.length - 1) * mSize * 0.56);
     for (var ml = 0; ml < mLines.length; ml++) {
       mCtx.fillStyle = '#000000';
@@ -977,29 +1332,13 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h){
       mCtx.fillRect(0, 0, mCanvas.width, mCanvas.height);
     }
     ctx.drawImage(mCanvas, x, y);
-  } else if (vt === 'compare') {
-    var split = easeInOut(Math.min(1, local / Math.max(1.0, dur * 0.65)));
-    var divX = x + w * (0.25 + 0.5 * split);
-    var leftFill = isDarkColor(theme.bg) ? '#26232e' : '#e7e2d8';
-    var leftInk = isDarkColor(leftFill) ? '#ffffff' : '#111111';
-    var rightInk = isDarkColor(accent) ? '#ffffff' : '#0b0b0c';
-    ctx.save();
-    rr(ctx, x, y, w, h, cardRadius());
-    ctx.clip();
-    ctx.fillStyle = leftFill;
-    ctx.fillRect(x, y, divX - x, h);
+  }
+  if (!opts.hideShell && dur > 0.5) {
+    var progW = Math.max(0, Math.min(1, local / dur)) * Math.max(24, w - 28);
     ctx.fillStyle = accent;
-    ctx.fillRect(divX, y, x + w - divX, h);
-    ctx.fillStyle = leftInk;
-    ctx.font = fontStr(22, D.displayWeight || 800, 'display');
-    ctx.textAlign = 'left';
-    ctx.fillText(String(active.beforeLabel || 'BEFORE'), x + 28, y + h / 2 + 8);
-    ctx.fillStyle = rightInk;
-    ctx.textAlign = 'right';
-    ctx.fillText(String(active.afterLabel || 'AFTER'), x + w - 28, y + h / 2 + 8);
-    ctx.fillStyle = fg;
-    ctx.fillRect(divX - 2, y, 4, h);
-    ctx.restore();
+    ctx.globalAlpha = 0.35;
+    ctx.fillRect(x + 14, y + h - 6, progW, 2);
+    ctx.globalAlpha = 1;
   }
   ctx.restore();
 }
@@ -1139,7 +1478,8 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
 
   drawBackdrop(theme);
 
-  if (isIntro || isOutro || !screenVid) {
+  var splitVid = customVids[idx] || screenVid;
+  if (isIntro || isOutro || !splitVid) {
     drawTitleCard(active, isOutro, local, theme, isLand);
     return;
   }
@@ -1153,7 +1493,7 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   var bottomReserve = CFG.captionStyle === 'off' ? CFG.H * 0.08 : CFG.H * 0.15;
   var availH = CFG.H - topY - bottomReserve;
   var vidW = CFG.W * 0.54;
-  var vidAspect = (screenVid.videoWidth || 1280) / Math.max(1, screenVid.videoHeight || 720);
+  var vidAspect = (splitVid.videoWidth || 1280) / Math.max(1, splitVid.videoHeight || 720);
   var vidH = vidW / vidAspect;
   if (vidH > availH) { vidH = availH; vidW = vidH * vidAspect; }
   var vidY = topY + (availH - vidH) / 2;
@@ -1164,7 +1504,8 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
 
   ctx.save();
   ctx.globalAlpha = enter;
-  if (active.visualType) {
+  var shotKindSplit = String(active.shot || '').toLowerCase();
+  if (active.visualType && (!splitVid || (shotKindSplit !== 'split' && !customVids[idx]))) {
     drawRichVisualCard(active, local, dur, theme, vidX, vidY, vidW, vidH);
   } else {
     ctx.fillStyle = fg;
@@ -1177,13 +1518,16 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
     ctx.fillStyle = theme.surface || '#ffffff';
     ctx.fillRect(vidX, vidY, vidW, vidH);
 
-    var screenElapsed = Math.max(0, elapsed - (sceneOffsets[1] || 0));
-    var cam = computeCameraAndCursor(screenElapsed);
+    var firstShotSplit = String((CFG.scenes[0] && CFG.scenes[0].shot) || '').toLowerCase();
+    var introUiSplit = firstShotSplit === 'full-bleed-ui' || firstShotSplit === 'zoom-to-element' || firstShotSplit === 'cursor-follow' || firstShotSplit === 'device-frame' || firstShotSplit === 'split';
+    var screenElapsed = Math.max(0, elapsed - (introUiSplit ? 0 : (sceneOffsets[1] || 0)));
+    var cam = computeCameraAndCursor(screenElapsed, String(active.shot || '').toLowerCase());
+    cam.zoom = Math.max(cam.zoom, 1.0 + 0.08 * (local / Math.max(1, dur)));
     var vw = vidW * cam.zoom, vh = vidH * cam.zoom;
     var ox = Math.max(vidW - vw, Math.min(0, vidW * 0.5 - vw * cam.fx));
     var oy = Math.max(vidH - vh, Math.min(0, vidH * 0.5 - vh * cam.fy));
-    if (screenVid.readyState >= 2) {
-      ctx.drawImage(screenVid, vidX + ox, vidY + oy, vw, vh);
+    if (splitVid.readyState >= 2) {
+      ctx.drawImage(splitVid, vidX + ox, vidY + oy, vw, vh);
     }
     drawSpotlight(vidX, vidY, vidW, vidH, ox, oy, vw, vh, cam.spot, accent);
     if (cam.hasEvents) {
@@ -1198,22 +1542,25 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   }
 
   // Right/Left Kinetic Editorial Copy Column
+  var splitScale = CFG.W / 1280;
   var cy = vidY + 18;
   var eyebrow = String(active.eyebrow || active.role || '').toUpperCase();
   if (eyebrow) {
-    ctx.font = fontStr(13, Math.max(700, D.bodyWeight || 700), 'body');
-    var ew = ctx.measureText(eyebrow).width + 24;
+    ctx.font = fontStr(Math.round(13 * splitScale), Math.max(700, D.bodyWeight || 700), 'body');
+    var ew = ctx.measureText(eyebrow).width + 24 * splitScale;
+    var pillH = Math.round(28 * splitScale);
     ctx.fillStyle = accent;
-    rr(ctx, copyX, cy, ew, 28, smallRadius());
+    rr(ctx, copyX, cy, ew, pillH, smallRadius());
     ctx.fill();
     ctx.fillStyle = isDarkColor(accent) ? '#ffffff' : '#0b0b0c';
     ctx.textAlign = 'left';
-    ctx.fillText(eyebrow, copyX + 12, cy + 19);
-    cy += 52;
+    ctx.fillText(eyebrow, copyX + 12 * splitScale, cy + pillH * 0.68);
+    cy += pillH + Math.round(44 * splitScale);
   }
 
   var headline = upperCopy(active.headline || active.text);
-  var hSize = 40;
+  var hSize = Math.round(46 * splitScale);
+  if (CFG.W >= 1920) hSize = Math.max(72, hSize);
   setTracking();
   ctx.font = fontStr(hSize, D.displayWeight || 900, 'display');
   ctx.fillStyle = fg;
@@ -1221,7 +1568,7 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   var hLines = wrap(ctx, headline, copyW).slice(0, 4);
   for (var i = 0; i < hLines.length; i++) {
     ctx.fillText(hLines[i], copyX, cy);
-    cy += hSize * 1.18;
+    cy += hSize * 1.16;
   }
   resetTracking();
 
@@ -1273,24 +1620,47 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
 }
 
 function drawDemoCard(active, idx, local, dur, elapsed){
+  var isIntro = idx === 0;
+  var isOutro = idx === CFG.scenes.length - 1 && CFG.scenes.length > 2;
   var theme = CFG.activeTheme || themeById(active.themeId);
   var isLand = CFG.W > CFG.H;
-  if (CFG.layout === 'split' && isLand && screenVid) {
+  var shotKind = String(active.shot || '').toLowerCase();
+  var sceneVid = customVids[idx] || screenVid;
+  if ((CFG.layout === 'split' || shotKind === 'split') && isLand && sceneVid && !isIntro && !isOutro && shotKind !== 'full-bleed-ui' && shotKind !== 'device-frame') {
     drawSplitScene(active, idx, local, dur, elapsed, theme, isLand);
     return;
   }
   drawBackdrop(theme);
 
-  var isIntro = idx === 0;
-  var isOutro = idx === CFG.scenes.length - 1 && CFG.scenes.length > 2;
-
-  if ((isIntro || isOutro) || !screenVid) {
+  var isUiShot = shotKind === 'full-bleed-ui' || shotKind === 'zoom-to-element' || shotKind === 'cursor-follow' || shotKind === 'device-frame' || shotKind === 'split' || Boolean(customVids[idx]);
+  if (!sceneVid || shotKind === 'kinetic-headline' || (isOutro && !isUiShot) || (isIntro && !isUiShot)) {
     drawTitleCard(active, isOutro, local, theme, isLand);
   } else {
-    var frameMode = CFG.frame || 'clean';
-    var screenElapsed = Math.max(0, elapsed - (sceneOffsets[1] || 0));
-    var cam = computeCameraAndCursor(screenElapsed);
-    var vidAspect = (screenVid.videoWidth || 1280) / Math.max(1, screenVid.videoHeight || 720);
+    var frameMode = shotKind === 'full-bleed-ui' ? 'none' : (shotKind === 'device-frame' ? 'browser' : (CFG.frame || 'clean'));
+    var firstShotSplit = String((CFG.scenes[0] && CFG.scenes[0].shot) || '').toLowerCase();
+    var introUiSplit = firstShotSplit === 'full-bleed-ui' || firstShotSplit === 'zoom-to-element' || firstShotSplit === 'cursor-follow' || firstShotSplit === 'device-frame' || firstShotSplit === 'split';
+    var screenElapsed = Math.max(0, elapsed - (introUiSplit ? 0 : (sceneOffsets[1] || 0)));
+    var cam = computeCameraAndCursor(screenElapsed, shotKind);
+    if (shotKind === 'zoom-to-element') {
+      var zEase = easeInOut(Math.min(1, local / Math.max(0.6, dur * 0.45)));
+      if (cam.spot || cam.zoom > 1.02) {
+        cam.zoom = Math.min(1.24, Math.max(cam.zoom, 1 + 0.18 * zEase));
+      } else {
+        cam.zoom = 1 + 0.10 * zEase;
+        cam.fx = 0.48;
+        cam.fy = 0.45;
+      }
+    } else if (shotKind === 'cursor-follow') {
+      var cEase = easeInOut(Math.min(1, local / Math.max(0.5, dur * 0.4)));
+      cam.zoom = Math.min(1.16, Math.max(cam.zoom, 1 + 0.12 * cEase));
+    } else if (shotKind === 'full-bleed-ui') {
+      cam.zoom = 1.0;
+      cam.fx = 0.5;
+      cam.fy = 0.5;
+    } else {
+      cam.zoom = Math.max(cam.zoom, 1.02 + 0.08 * (local / Math.max(1, dur)));
+    }
+    var vidAspect = (sceneVid.videoWidth || 1280) / Math.max(1, sceneVid.videoHeight || 720);
 
     var winX, topY, drawW, drawH, barH = 0, radius = 0;
 
@@ -1361,14 +1731,21 @@ function drawDemoCard(active, idx, local, dur, elapsed){
     var vw = drawW * cam.zoom, vh = drawH * cam.zoom;
     var ox = Math.max(drawW - vw, Math.min(0, drawW * 0.5 - vw * cam.fx));
     var oy = Math.max(drawH - vh, Math.min(0, drawH * 0.5 - vh * cam.fy));
-    if (screenVid.readyState >= 2) {
-      ctx.drawImage(screenVid, winX + ox, topY + barH + oy, vw, vh);
+    if (sceneVid.readyState >= 2) {
+      ctx.drawImage(sceneVid, winX + ox, topY + barH + oy, vw, vh);
     }
     drawSpotlight(winX, topY + barH, drawW, drawH, ox, oy, vw, vh, cam.spot, theme.accent);
     if (cam.hasEvents) {
       var cx = winX + ox + vw * cam.curX;
       var cy = topY + barH + oy + vh * cam.curY;
       drawCursor(cx, cy, cam.clickProg, theme.accent);
+    }
+    if (dur > 0.5) {
+      var barW = Math.max(8, drawW * Math.min(1, local / dur));
+      ctx.fillStyle = theme.accent || '#3b82f6';
+      ctx.globalAlpha = 0.45;
+      ctx.fillRect(winX, topY + barH + drawH - 3, barW, 3);
+      ctx.globalAlpha = 1;
     }
     ctx.restore();
     ctx.restore();
@@ -1418,6 +1795,83 @@ function drawCarriedMotif(elapsed, totalSec, accent){
   ctx.restore();
 }
 
+function drawPageShot(active, idx, local, dur, elapsed, theme){
+  var img = customImgs[idx];
+  var W = CFG.W, H = CFG.H;
+  ctx.save();
+  ctx.fillStyle = theme.bg || '#0b0b0c';
+  ctx.fillRect(0, 0, W, H);
+  var iw = img.naturalWidth || W, ih = img.naturalHeight || H;
+  var p = Math.max(0, Math.min(1, local / Math.max(0.2, dur)));
+  var sp = String(active.pageMotion || active.shot || 'page-zoom').toLowerCase();
+  var pe = easeInOut(p);
+  var heightAtWidth = ih * (W / iw);
+  var isTall = heightAtWidth > H * 1.03;
+  var imgAspect = iw / Math.max(1, ih);
+  var vidAspect = W / H;
+  var dx, dy, drawW, drawH;
+  if (sp === 'page-scroll' && isTall) {
+    var zoomS = 1.02 + 0.012 * pe;
+    drawW = W * zoomS;
+    drawH = heightAtWidth * zoomS;
+    dx = -(drawW - W) / 2;
+    dy = -Math.max(0, drawH - H) * pe;
+  } else {
+    var startZoom, endZoom, sFx = 0.5, eFx = 0.5, sFy = 0.45, eFy = 0.45;
+    if (sp === 'page-hero') { startZoom = 1.06; endZoom = 1.01; sFy = 0.36; eFy = 0.44; }
+    else if (sp === 'page-pan') { startZoom = 1.06; endZoom = 1.06; sFx = (idx % 2) ? 0.44 : 0.56; eFx = (idx % 2) ? 0.56 : 0.44; sFy = eFy = 0.46; }
+    else if (sp === 'page-scroll') { startZoom = 1.03; endZoom = 1.06; sFy = 0.25; eFy = isTall ? 0.62 : 0.55; }
+    else { startZoom = 1.02; endZoom = 1.10; sFy = 0.36; eFy = 0.48; }
+    var zoom = startZoom + (endZoom - startZoom) * pe;
+    var fx = sFx + (eFx - sFx) * pe;
+    var fy = sFy + (eFy - sFy) * pe;
+    if (imgAspect > vidAspect * 1.02) {
+      // wide section capture: keep the full width readable, crop only soft vertical overflow
+      drawW = W * zoom;
+      drawH = (ih * W / iw) * zoom;
+      dx = -(drawW - W) / 2;
+      dy = drawH > H ? -(drawH - H) * fy : (H - drawH) / 2;
+    } else if (isTall && sp !== 'page-zoom') {
+      // keep tall pages filling the width so typography stays crisp edge to edge
+      drawW = W * zoom;
+      drawH = heightAtWidth * zoom;
+      dx = -(drawW - W) / 2;
+      dy = -Math.max(0, drawH - H) * Math.min(1, fy + 0.15 * pe);
+    } else {
+      var scale = Math.max(W / iw, H / ih) * zoom;
+      drawW = iw * scale;
+      drawH = ih * scale;
+      dx = -(drawW - W) * fx;
+      dy = -(drawH - H) * fy;
+    }
+  }
+  try { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; } catch(e) {}
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+  ctx.restore();
+
+  var cs = CFG.captionStyle || 'clean';
+  if (cs !== 'off' && cs !== 'none') {
+    var g = ctx.createLinearGradient(0, H * 0.8, 0, H);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.6, 'rgba(0,0,0,0.12)');
+    g.addColorStop(1, 'rgba(0,0,0,0.32)');
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.fillRect(0, H * 0.8, W, H * 0.2);
+    ctx.restore();
+  }
+  var isLand = W > H;
+  var cue = activeCueFor(idx, local, dur, active.text, isLand ? 5 : 4);
+  drawCaption(cue.text, cue.wIdx, theme, isLand);
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fillRect(0, H - 3, W, 3);
+  ctx.fillStyle = theme.accent || '#ff5a2a';
+  ctx.fillRect(0, H - 3, W * Math.min(1, elapsed / Math.max(0.1, total)), 3);
+  ctx.restore();
+}
+
 function drawAt(elapsed){
   var active=CFG.scenes[CFG.scenes.length-1], sceneStart=0, activeIdx=CFG.scenes.length-1;
   for(var i=0;i<CFG.scenes.length;i++){
@@ -1434,6 +1888,25 @@ function drawAt(elapsed){
   var sceneTheme = (active.themeId && active.themeId !== 'editorial-light' && CFG.activeTheme && CFG.activeTheme.id === 'editorial-light')
     ? themeById(active.themeId)
     : (CFG.activeTheme || themeById(active.themeId));
+
+  var activePageImg = customImgs[activeIdx];
+  if (activePageImg && activePageImg.complete && activePageImg.naturalWidth > 0) {
+    if (transKind === 'pan-slide' && transP > 0) {
+      // Slide the outgoing page shot instead of covering it with a full-frame color block.
+      ctx.save();
+      ctx.translate(-transP * CFG.W * 0.07, 0);
+      drawPageShot(active, activeIdx, local, dur, elapsed, sceneTheme);
+      ctx.restore();
+      ctx.save();
+      ctx.fillStyle = transColor;
+      ctx.fillRect(CFG.W * (1 - transP), 0, CFG.W * transP * 0.02 + 2, CFG.H);
+      ctx.restore();
+    } else {
+      drawPageShot(active, activeIdx, local, dur, elapsed, sceneTheme);
+      if (transP > 0) drawTransitionOverlay(transKind, transP, transColor);
+    }
+    return;
+  }
 
   if (CFG.screenVideoUrl) {
     if (transKind === 'zoom-morph' && transP > 0) {
@@ -1464,18 +1937,192 @@ function drawAt(elapsed){
   var isLand = CFG.W > CFG.H;
   if (active.visualType) {
     drawBackdrop(theme);
-    var cardW = isLand ? CFG.W * 0.78 : CFG.W * 0.88;
-    var cardH = isLand ? CFG.H * 0.56 : CFG.H * 0.42;
-    drawRichVisualCard(active, local, dur, theme, (CFG.W - cardW) / 2, (CFG.H - cardH) / 2 - 20, cardW, cardH);
-    var chV = chunks(active.text, isLand ? 5 : 4);
-    var perV = dur / Math.max(1, chV.length);
-    var idxV = Math.min(chV.length - 1, Math.floor(local / perV));
-    var chunkTextV = String(chV[idxV] || '');
-    var cWordsV = chunkTextV.split(/\\s+/).filter(Boolean);
-    var wIdxV = Math.min(cWordsV.length - 1, Math.floor(((local - idxV * perV) / Math.max(0.05, perV)) * cWordsV.length));
-    drawCaption(chunkTextV, wIdxV, theme, isLand);
-    if (transP > 0) drawTransitionOverlay(transKind, transP, active.accentColor || theme.accent);
-    drawFrameOverlay(theme);
+    var enterP = easeOut(Math.min(1, local / 0.36));
+    var liftY = (1 - enterP) * 16;
+    var grammar = String(active.stageGrammar || (D && D.stageGrammar) || 'full-bleed-editorial').toLowerCase();
+    var cLayout = String(active.cardLayout || (isLand && active.headline && activeIdx % 2 === 1 ? 'split-left' : 'center')).toLowerCase();
+    var accent = active.accentColor || theme.accent;
+    ctx.save();
+    ctx.globalAlpha = enterP;
+
+    if (grammar === 'cli-workbench' && isLand) {
+      // Full-bleed developer workstation: top status strip + 2-pane split (no centered floating box)
+      ctx.fillStyle = theme.surface || '#0d1a13';
+      ctx.fillRect(0, 0, CFG.W, 48);
+      ctx.fillStyle = accent;
+      ctx.fillRect(0, 47, CFG.W, 2);
+      ctx.font = fontStr(12, 700, 'mono');
+      ctx.textAlign = 'left';
+      ctx.fillStyle = accent;
+      ctx.fillText('SCENE 0' + (activeIdx + 1) + ' // ' + String(active.eyebrow || active.role || 'CLI').toUpperCase(), 36, 30);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = theme.muted || theme.fg;
+      ctx.fillText(String(active.visualType).toUpperCase() + ' · DETERMINISTIC', CFG.W - 36, 30);
+
+      if (cLayout === 'split-left' || cLayout === 'split-right') {
+        var cLeft = cLayout === 'split-left';
+        var paneCopyX = cLeft ? 48 : CFG.W * 0.62;
+        var paneCopyW = CFG.W * 0.33;
+        var paneVisX = cLeft ? CFG.W * 0.42 : 48;
+        var paneVisW = CFG.W * 0.54;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = theme.fg;
+        ctx.font = fontStr(Math.round(CFG.H * 0.056), D.displayWeight || 800, 'display');
+        var wLines = wrap(ctx, String(active.headline || ''), paneCopyW).slice(0, 3);
+        for (var wl = 0; wl < wLines.length; wl++) {
+          ctx.fillText(wLines[wl], paneCopyX, 150 + wl * 52 + liftY);
+        }
+        var wBullets = Array.isArray(active.bullets) ? active.bullets.slice(0, 3) : [];
+        ctx.font = fontStr(17, 500, 'mono');
+        for (var wb = 0; wb < wBullets.length; wb++) {
+          ctx.fillStyle = accent;
+          ctx.fillText('>', paneCopyX, 340 + wb * 40 + liftY);
+          ctx.fillStyle = theme.muted || theme.fg;
+          ctx.fillText(String(wBullets[wb]), paneCopyX + 20, 340 + wb * 40 + liftY);
+        }
+        drawRichVisualCard(active, local, dur, theme, paneVisX, 92 + liftY, paneVisW, CFG.H - 220, { hideShell: true, hideHeadline: true });
+      } else {
+        if (active.headline && String(active.visualType).toLowerCase() !== 'text-mask') {
+          ctx.textAlign = 'left';
+          ctx.fillStyle = theme.fg;
+          ctx.font = fontStr(Math.round(CFG.H * 0.05), D.displayWeight || 800, 'display');
+          ctx.fillText(String(active.headline).slice(0, 56), 48, 114 + liftY);
+        }
+        drawRichVisualCard(active, local, dur, theme, 48, 142 + liftY, CFG.W - 96, CFG.H - 266, { hideShell: true, hideHeadline: true });
+      }
+    } else if (grammar === 'bento-tiles' && isLand) {
+      // Multi-tile asymmetric bento grid: primary visual tile + side metric/notes tile
+      var mainW = CFG.W * 0.60;
+      var sideW = CFG.W * 0.27;
+      var tileH = CFG.H * 0.62;
+      var tileY = CFG.H * 0.14 + liftY;
+      var mainLeft = activeIdx % 2 === 0;
+      var mainX = mainLeft ? CFG.W * 0.055 : CFG.W * 0.345;
+      var sideX = mainLeft ? CFG.W * 0.675 : CFG.W * 0.055;
+      drawRichVisualCard(active, local, dur, theme, mainX, tileY, mainW, tileH, { hideHeadline: true });
+
+      // Side top info tile (never repeat the same headline if main tile is text-mask)
+      drawCardShell(sideX, tileY, sideW, tileH * 0.56, theme, accent, false);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = accent;
+      ctx.font = fontStr(Math.max(12, Math.round(CFG.H * 0.018)), 700, 'mono');
+      ctx.fillText('0' + (activeIdx + 1) + ' · ' + String(active.step || active.eyebrow || active.role || 'MODULE').toUpperCase(), sideX + 22, tileY + 34);
+      ctx.fillStyle = theme.fg;
+      ctx.font = fontStr(Math.max(18, Math.round(CFG.H * 0.030)), D.bodyWeight || 600, 'body');
+      var isMainMask = ['terminal', 'diagram', 'stat', 'checklist', 'compare'].indexOf(String(active.visualType || '').toLowerCase()) === -1;
+      var sideCopy = isMainMask ? String(active.goal || active.text || '') : String(active.headline || active.text || '');
+      var bHead = wrap(ctx, sideCopy, sideW - 44).slice(0, 4);
+      for (var bh = 0; bh < bHead.length; bh++) {
+        ctx.fillText(bHead[bh], sideX + 22, tileY + 74 + bh * Math.round(CFG.H * 0.038));
+      }
+
+      // Side bottom bullets/evidence tile (never invent placeholder bullets)
+      var botY = tileY + tileH * 0.60;
+      var botH = tileH * 0.40;
+      drawCardShell(sideX, botY, sideW, botH, theme, accent, false);
+      var evLabel = active.evidence && active.evidence.source ? String(active.evidence.source) : '';
+      if (evLabel.indexOf('brief.idea:') === 0) evLabel = evLabel.slice('brief.idea:'.length).trim();
+      var bItems = Array.isArray(active.bullets) && active.bullets.length
+        ? active.bullets.slice(0, 3)
+        : (evLabel ? [String(active.role || 'Scene'), evLabel] : [String(active.role || 'Scene')]);
+      ctx.font = fontStr(Math.max(14, Math.round(CFG.H * 0.02)), 600, 'body');
+      for (var bi2 = 0; bi2 < bItems.length; bi2++) {
+        ctx.fillStyle = accent;
+        ctx.fillText('•', sideX + 20, botY + 38 + bi2 * 34);
+        ctx.fillStyle = theme.fg;
+        var bText = String(bItems[bi2]);
+        var bFs = Math.max(14, Math.round(CFG.H * 0.02));
+        ctx.font = fontStr(bFs, 600, 'body');
+        while (ctx.measureText(bText).width > sideW - 58 && bFs > 11) { bFs--; ctx.font = fontStr(bFs, 600, 'body'); }
+        ctx.fillText(bText, sideX + 40, botY + 38 + bi2 * 34);
+      }
+    } else if (grammar === 'cinema-stage' && isLand) {
+      // Widescreen cinema stage with letterbox bars & lower-left chapter plate
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, CFG.W, 46);
+      ctx.fillRect(0, CFG.H - 46, CFG.W, 46);
+      drawRichVisualCard(active, local, dur, theme, CFG.W * 0.07, 72 + liftY, CFG.W * 0.86, CFG.H * 0.56, { hideShell: true, hideHeadline: true });
+      if (active.headline) {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = accent;
+        ctx.font = fontStr(13, 700, 'mono');
+        ctx.fillText('0' + (activeIdx + 1) + ' — ' + String(active.eyebrow || active.role || '').toUpperCase(), CFG.W * 0.07, CFG.H * 0.72 + liftY);
+        ctx.fillStyle = theme.fg;
+        ctx.font = fontStr(Math.round(CFG.H * 0.044), D.displayWeight || 800, 'display');
+        ctx.fillText(String(active.headline).slice(0, 52), CFG.W * 0.07, CFG.H * 0.77 + liftY);
+      }
+    } else {
+      // full-bleed-editorial (default): giant watermark numeral + edge-to-edge split without floating box
+      if (isLand) {
+        ctx.save();
+        ctx.globalAlpha = 0.07;
+        ctx.fillStyle = theme.fg;
+        ctx.font = fontStr(220, 900, 'display');
+        ctx.textAlign = 'left';
+        ctx.fillText('0' + (activeIdx + 1), 32, 210);
+        ctx.restore();
+      }
+      var isRichData = ['terminal', 'diagram', 'stat', 'checklist', 'compare'].indexOf(String(active.visualType || '').toLowerCase()) !== -1;
+      if (isLand && (cLayout === 'split-left' || cLayout === 'split-right') && active.headline && isRichData) {
+        var leftFirst = cLayout === 'split-left';
+        var copyX = leftFirst ? CFG.W * 0.065 : CFG.W * 0.60;
+        var copyW = CFG.W * 0.33;
+        var cardX = leftFirst ? CFG.W * 0.42 : CFG.W * 0.055;
+        var cardSW = CFG.W * 0.525;
+        var cardSH = CFG.H * 0.64;
+        var cardSY = CFG.H * 0.12 + liftY;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = accent;
+        ctx.fillRect(copyX, CFG.H * 0.17 + liftY, 44, 4);
+        ctx.font = fontStr(Math.round(CFG.H * 0.022), 700, 'mono');
+        ctx.fillText(String(active.step || active.eyebrow || active.role || 'FEATURE').toUpperCase(), copyX, CFG.H * 0.22 + liftY);
+        ctx.fillStyle = theme.fg;
+        ctx.font = fontStr(Math.max(48, Math.round(CFG.H * 0.067)), D.displayWeight || 800, 'display');
+        var hLines = wrap(ctx, String(active.headline), copyW).slice(0, 3);
+        for (var hl = 0; hl < hLines.length; hl++) {
+          ctx.fillText(hLines[hl], copyX, CFG.H * 0.295 + hl * CFG.H * 0.075 + liftY);
+        }
+        var sBullets = Array.isArray(active.bullets) ? active.bullets.slice(0, 3) : [];
+        ctx.font = fontStr(Math.max(20, Math.round(CFG.H * 0.03)), 500, 'body');
+        for (var sb = 0; sb < sBullets.length; sb++) {
+          var bApp = easeOut(Math.min(1, Math.max(0, (local - 0.25 - sb * 0.22) * 3)));
+          ctx.save();
+          ctx.globalAlpha = enterP * bApp;
+          ctx.fillStyle = accent;
+          ctx.fillText('—', copyX, CFG.H * 0.55 + sb * 42 + liftY);
+          ctx.fillStyle = theme.muted || theme.fg;
+          ctx.fillText(String(sBullets[sb]), copyX + 24, CFG.H * 0.55 + sb * 42 + liftY);
+          ctx.restore();
+        }
+        drawRichVisualCard(active, local, dur, theme, cardX, cardSY, cardSW, cardSH, { hideShell: true, hideHeadline: true });
+      } else {
+        var hasHeader = Boolean(active.headline && isRichData);
+        var cardW = isLand ? CFG.W * 0.86 : CFG.W * 0.88;
+        var topY = Math.max(hasHeader ? 112 : 56, (CFG.H - CFG.H * 0.58) / 2 - 4) + liftY;
+        var cardH = isLand ? Math.min(CFG.H * 0.58, CFG.H - topY - 96) : CFG.H * 0.46;
+        if (hasHeader) {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = accent;
+          ctx.font = fontStr(Math.max(14, Math.round(CFG.H * 0.02)), 700, 'mono');
+          ctx.fillText(String(active.step || active.eyebrow || active.role || '').toUpperCase(), CFG.W / 2, topY - 48);
+          ctx.fillStyle = theme.fg;
+          ctx.font = fontStr(Math.max(36, Math.round(isLand ? CFG.H * 0.067 : CFG.W * 0.055)), D.displayWeight || 800, 'display');
+          ctx.fillText(String(active.headline).slice(0, 48), CFG.W / 2, topY - 12);
+        } else if (active.step || active.eyebrow || active.role) {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = accent;
+          ctx.font = fontStr(Math.max(16, Math.round(CFG.H * 0.024)), 700, 'mono');
+          ctx.fillText(String(active.step || active.eyebrow || active.role).toUpperCase(), CFG.W / 2, topY - 16);
+        }
+        drawRichVisualCard(active, local, dur, theme, (CFG.W - cardW) / 2, topY, cardW, cardH, { hideShell: !isRichData, hideHeadline: true });
+      }
+    }
+    ctx.restore();
+    var cueV = activeCueFor(activeIdx, local, dur, active.text, isLand ? 5 : 4);
+    drawCaption(cueV.text, cueV.wIdx, theme, isLand);
+    if (transP > 0) drawTransitionOverlay(transKind, transP, accent);
+    if (grammar !== 'cli-workbench') drawFrameOverlay(theme);
+    drawCarriedMotif(elapsed, total, accent);
     return;
   }
   drawBackdrop(theme);
@@ -1751,18 +2398,48 @@ function addSoundDesign(actx, dest, startWhen, totalSec, introEndSec){
       }
     }
     (CFG.events || []).forEach(function(ev){
+      if (ev.kind !== 'click') return;
       var t = startWhen + introEndSec + ev.time;
       if (t > endAt) return;
       var osc = actx.createOscillator();
       var g = actx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(980, t);
-      osc.frequency.exponentialRampToValueAtTime(340, t + 0.04);
-      g.gain.setValueAtTime(0.1, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+      osc.frequency.setValueAtTime(1180, t);
+      osc.frequency.exponentialRampToValueAtTime(420, t + 0.032);
+      g.gain.setValueAtTime(0.055, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
       osc.connect(g); g.connect(dest);
-      osc.start(t); osc.stop(t + 0.055);
+      osc.start(t); osc.stop(t + 0.04);
     });
+    sceneOffsets.slice(1, -1).forEach(function(off){
+      var t = startWhen + off;
+      if (t <= startWhen || t >= endAt) return;
+      var osc = actx.createOscillator();
+      var g = actx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(480, t);
+      osc.frequency.exponentialRampToValueAtTime(740, t + 0.12);
+      g.gain.setValueAtTime(0.035, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      osc.connect(g); g.connect(dest);
+      osc.start(t); osc.stop(t + 0.13);
+    });
+    if (sceneOffsets.length > 1) {
+      var ctaT = startWhen + sceneOffsets[sceneOffsets.length - 1];
+      if (ctaT < endAt) {
+        [523.25, 659.25].forEach(function(freq, fi){
+          var t = ctaT + fi * 0.05;
+          var osc = actx.createOscillator();
+          var g = actx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, t);
+          g.gain.setValueAtTime(0.04, t);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+          osc.connect(g); g.connect(dest);
+          osc.start(t); osc.stop(t + 0.26);
+        });
+      }
+    }
   } catch(e) {}
 }
 
@@ -1792,7 +2469,9 @@ window.__start = async function(){
         var src = actx.createBufferSource(); src.buffer = decoded[k]; src.connect(comp);
         src.start(when + (sceneOffsets[k] || 0));
       }
-      var introEndAudio = (CFG.screenVideoUrl && sceneOffsets.length > 1) ? sceneOffsets[1] : 0;
+      var firstShotAudio = String((CFG.scenes[0] && CFG.scenes[0].shot) || '').toLowerCase();
+      var introIsUiAudio = firstShotAudio === 'full-bleed-ui' || firstShotAudio === 'zoom-to-element' || firstShotAudio === 'cursor-follow' || firstShotAudio === 'device-frame' || firstShotAudio === 'split';
+      var introEndAudio = (CFG.screenVideoUrl && sceneOffsets.length > 1 && !introIsUiAudio) ? sceneOffsets[1] : 0;
       addSoundDesign(actx, dest, when, total, introEndAudio);
       if (CFG.musicTrack && CFG.musicTrack.b64) {
         try {
@@ -1820,7 +2499,9 @@ window.__start = async function(){
   }
   drawAt(0.5);
   var screenStarted = false;
-  var introEnd = (CFG.screenVideoUrl && sceneOffsets.length > 1) ? sceneOffsets[1] : 0;
+  var firstShotRun = String((CFG.scenes[0] && CFG.scenes[0].shot) || '').toLowerCase();
+  var introIsUiRun = firstShotRun === 'full-bleed-ui' || firstShotRun === 'zoom-to-element' || firstShotRun === 'cursor-follow' || firstShotRun === 'device-frame' || firstShotRun === 'split';
+  var introEnd = (CFG.screenVideoUrl && sceneOffsets.length > 1 && !introIsUiRun) ? sceneOffsets[1] : 0;
   var stream = new MediaStream(tracks);
   var mime = ['video/webm;codecs=vp9','video/webm'].find(function(m){try{return MediaRecorder.isTypeSupported(m);}catch(e){return false;}});
   var rec = new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:8000000});
@@ -1838,7 +2519,18 @@ window.__start = async function(){
     var el=(performance.now()-t0)/1000;
     if (screenVid && !screenStarted && el >= introEnd) {
       screenStarted = true;
-      try { screenVid.currentTime = CFG.screenStartOffset || 0; screenVid.play(); } catch(e) {}
+      try {
+        if (Math.abs((screenVid.currentTime || 0) - (CFG.screenStartOffset || 0)) > 0.25) {
+          screenVid.currentTime = CFG.screenStartOffset || 0;
+        }
+        screenVid.play();
+      } catch(e) {}
+    } else if (screenVid && screenStarted && screenVid.paused && !screenVid.ended && screenVid.readyState >= 2) {
+      try { screenVid.play(); } catch(e) {}
+    }
+    var curSceneIdx = sceneAt(Math.min(el, total)).idx;
+    if (customVids[curSceneIdx] && customVids[curSceneIdx].paused && customVids[curSceneIdx].readyState >= 2) {
+      try { customVids[curSceneIdx].play(); } catch(e) {}
     }
     drawAt(Math.min(el,total));
     window.__pct=Math.min(100,Math.round(el/Math.max(0.1,total)*100));
@@ -1876,6 +2568,25 @@ export async function renderVideo({
   outVideo, outPreview, outThumbnail, onProgress,
 }) {
   const srv = screenVideoPath ? await serveFile(screenVideoPath) : null
+  const customSrvs = []
+  const customClipUrls = {}
+  for (let i = 0; i < (scenes || []).length; i++) {
+    const cp = scenes[i]?.customClip
+    if (cp && existsSync(cp)) {
+      const s = await serveFile(cp)
+      customSrvs.push(s)
+      customClipUrls[i] = s.url
+    }
+  }
+  const customImageUrls = {}
+  for (let i = 0; i < (scenes || []).length; i++) {
+    const im = scenes[i]?.customImage
+    if (im && existsSync(im)) {
+      const s = await serveFile(im)
+      customSrvs.push(s)
+      customImageUrls[i] = s.url
+    }
+  }
   const browser = await launchBrowser()
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 640 } })
@@ -1883,6 +2594,8 @@ export async function renderVideo({
     await page.setContent(pageHtml({
       scenes, format, rate, clips, events,
       screenVideoUrl: srv ? srv.url : '',
+      customClipUrls,
+      customImageUrls,
       idea, appUrl, captionStyle,
       theme, customTheme, background, frame, badge, emojis, music, bpm, snapToBeat, layout, quality, fps, screenStartOffset, logoDataUrl, musicTrack,
       design, defaultTransition, musicSeed,
@@ -1920,6 +2633,7 @@ export async function renderVideo({
   } finally {
     await browser.close()
     if (srv) srv.close()
+    customSrvs.forEach((s) => s.close())
   }
 }
 
@@ -1945,6 +2659,29 @@ export async function renderVideoDeterministic({
   for (const d of sceneDurations) { sceneOffsets.push(totalSec); totalSec += d }
   const totalFrames = Math.max(1, Math.ceil(totalSec * fps))
   const musicWav = music && music !== 'off' ? synthesizeMusicWav({ music, bpm: safeBpm, durationSec: totalSec, sceneOffsets, seed: musicSeed }) : null
+  const clickTimes = (events || []).filter((e) => e.kind === 'click').map((e) => (sceneOffsets[1] || 0) + Number(e.time || 0))
+  const revealTimes = sceneOffsets.slice(1, -1)
+  const ctaTime = sceneOffsets.length > 1 ? sceneOffsets[sceneOffsets.length - 1] : null
+  const sfxWav = synthesizeSfxEventsWav({ durationSec: totalSec, clicks: clickTimes, reveals: revealTimes, ctaTime })
+  const customSrvs = []
+  const customClipUrls = {}
+  for (let i = 0; i < (scenes || []).length; i++) {
+    const cp = scenes[i]?.customClip
+    if (cp && existsSync(cp)) {
+      const s = await serveFile(cp)
+      customSrvs.push(s)
+      customClipUrls[i] = s.url
+    }
+  }
+  const customImageUrls = {}
+  for (let i = 0; i < (scenes || []).length; i++) {
+    const im = scenes[i]?.customImage
+    if (im && existsSync(im)) {
+      const s = await serveFile(im)
+      customSrvs.push(s)
+      customImageUrls[i] = s.url
+    }
+  }
   const browser = await launchBrowser()
   try {
     const page = await browser.newPage({ viewport: { width: W, height: H } })
@@ -1952,6 +2689,8 @@ export async function renderVideoDeterministic({
     await page.setContent(pageHtml({
       scenes, format, rate, clips, events,
       screenVideoUrl: '',
+      customClipUrls,
+      customImageUrls,
       idea, appUrl, captionStyle,
       theme, customTheme, background, frame, badge, emojis, music, bpm: safeBpm, snapToBeat, layout, quality, fps,
       logoDataUrl, musicTrack,
@@ -1978,6 +2717,7 @@ export async function renderVideoDeterministic({
       durationSec: totalSec,
       musicWav,
       musicTrack,
+      sfxWav,
       outMp4,
       writeFrames: async (pushFrame) => {
         for (let f = 0; f < totalFrames; f++) {
@@ -1995,5 +2735,6 @@ export async function renderVideoDeterministic({
     return outMp4
   } finally {
     await browser.close()
+    customSrvs.forEach((s) => s.close())
   }
 }

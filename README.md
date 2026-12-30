@@ -51,11 +51,12 @@ No required API keys. No cloud upload. Everything runs locally on your machine.
 ## Highlights
 
 - **One command from idea to MP4** — script, voice, visuals, captions, music, mastering, and QA.
+- **Webpage-first videos** — build a real landing page or point Vidsmith at an existing URL/HTML file; Vidsmith screenshots every section at the target aspect ratio, writes narration from the page's own copy, then adds voice, captions, music, and mastering.
 - **Real capture, not mockups** — launch a local dev server or shallow-clone a public repo, then record the actual UI with Playwright.
 - **Frame-stepped deterministic renderer** — every frame is composed at exact integer timing; no dropped frames or screen-recorder jitter.
 - **Ten creative directions, picked per idea** — each video gets its own palette, typography, card/frame language, backdrop, captions, transition, music style, tempo, and default voice. Different ideas do not share one template.
 - **Five rich visual card types** — `terminal`, `diagram`, `stat`, `compare`, and `text-mask` for videos that don't need a screen recording.
-- **Four storytelling modes** — `hackathon`, `launch`, `tutorial`, and `walkthrough`, each with its own scene structure and pacing.
+- **Six storytelling modes** — `launch`, `feature`, `hackathon`, `walkthrough`, `tutorial`, and `webpage`, each with its own scene structure and pacing.
 - **Ten voices across Indian, US, and UK English** — male and female neural voices, with offline fallbacks.
 - **Audio that is ready to publish** — seven seeded procedural music styles or a custom music bed, mixed with voiceover and normalized to `-14 LUFS` / `-1 dBTP`.
 - **Web Studio included** — plan scripts, preview visuals, pick voices, and export a CLI-ready spec in the browser.
@@ -121,7 +122,25 @@ npm run video -- demo \
   --format 16:9 --out vidsmith-output/tutorial
 ```
 
-### 4. One spec, every aspect ratio
+### 4. Webpage first: build the page, then film it
+
+Vidsmith can create the webpage before the video and then turn that actual page into the video. It writes a real, responsive landing page, screenshots each section at the output aspect ratio (`page-shots/`), writes narration from the page's own copy (`page.json`), and finishes with voice, captions, music, and mastering:
+
+```bash
+# Generate a landing page from an idea, capture it, then render the video
+npm run video -- page \
+  --idea "Nimbus — analytics that ship themselves" \
+  --vibe brutal-poster --format 16:9 --length 32 \
+  --out vidsmith-output/nimbus-page
+
+# Or capture an existing page (URL or local HTML) and skip the screen-recorder entirely
+npm run video -- page --url http://localhost:5173 --format 9:16 --out vidsmith-output/site-page
+npm run video -- page --html public/index.html --vibe swiss-modern --out vidsmith-output/html-page
+```
+
+The generated page picks up the resolved vibe's palette, fonts, and layout. For captured URLs/HTML, Vidsmith extracts the page's real palette, heading font, and brand name. `--all-formats` captures and renders each ratio separately so vertical and square cuts are composed for their frame rather than cropped. Outputs include `page/index.html`, `page.json`, and `page-shots/section-*.png` alongside the usual bundle.
+
+### 5. One spec, every aspect ratio
 
 ```bash
 npm run video -- create --yes \
@@ -131,7 +150,7 @@ npm run video -- create --yes \
   --all-formats --out vidsmith-output/all-cuts
 ```
 
-### 5. Review, refine, and verify
+### 6. Review, refine, and verify
 
 ```bash
 npm run video -- review vidsmith-output/tutorial   # local click-to-edit studio + background re-render
@@ -157,6 +176,7 @@ Every run writes a self-contained, inspectable bundle to `--out`:
 | `POSTING.md` | Post caption, hashtags, and chapter list |
 | `player.html`, `embed.html` | Ready-to-open local player and embed snippet |
 | `eval.json`, `eval/frame-*.png` | Automated QA verdict plus extracted inspection frames |
+| `page/index.html`, `page.json`, `page-shots/` | Webpage-first runs: the generated/captured page, extracted page metadata, and per-section screenshots |
 
 ---
 
@@ -164,7 +184,9 @@ Every run writes a self-contained, inspectable bundle to `--out`:
 
 ```mermaid
 flowchart TD
-    A[idea / --repo / --url / spec.json] --> B[brain.js<br/>script, beats, captions, score]
+    A[idea / --repo / --url / spec.json / page --html --url] --> P[page.js<br/>build or load webpage + section screenshots]
+    A --> B[brain.js<br/>script, beats, captions, score]
+    P --> B
     B --> C{voice.js}
     C -->|edge-tts / piper / kokoro / SAPI / ElevenLabs| D[voice clips + VTT cues<br/>SHA-256 cached]
     B --> E[capture.js<br/>Playwright UI + terminal]
@@ -183,10 +205,15 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) for the module-by-module breakdown.
 
 | Mode | Best for | Structure |
 |---|---|---|
+| `webpage` | Launch pages, landing page tours, site promos made from the page itself | Real page hero → feature sections → proof/stats → CTA, with page-section screenshots and page copy narration |
 | `hackathon` | Demos, investor pitches, launch posts | Hook → live proof → architecture → impact stat → repo CTA |
 | `tutorial` | YouTube tutorials and docs | Topic intro → step-by-step capture → highlight result → next steps |
-| `launch` | Product launches and feature tours | Problem → checklist → live demo → metric → install command |
+| `launch` | Product launches and feature tours | Result first → problem → product reveal → feature moments → CTA |
+| `feature` | Single feature spotlights | Hook → feature in action → outcome |
 | `walkthrough` | Guided product tours | Overview → primary workflow → CLI/API proof → summary |
+| `short` | Vertical tips and hooks | Punchy vertical micro-story with a tight loop |
+
+`page` mode uses `page-hero`, `page-scroll`, `page-zoom`, and `page-pan` shots driven by real screenshots of the page, with `page-section` evidence in the storyboard.
 
 Mix **rich visual cards** directly into `spec.json` when there is no UI to record:
 
@@ -247,7 +274,8 @@ Select a voice by ID (`--voice priya`), or by accent and gender (`--accent in|us
 
 ```text
 node engine/cli.js create  --idea "..." [--vibe auto|<id>|random] [--seed X] [--yes] [render flags]
-node engine/cli.js demo    --repo <github-url> | --url <app-url> [--cmd "..."] [--mode launch|hackathon|tutorial|walkthrough] [--vibe auto|<id>|random]
+node engine/cli.js page    [--idea "..." | --html landing.html | --url http://localhost:5173 [--cmd "npm run dev"] | --repo DIR] [--vibe auto|<id>|random] [render flags]
+node engine/cli.js demo    --repo <github-url> | --url <app-url> [--cmd "..."] [--mode launch|feature|hackathon|tutorial|walkthrough|short|webpage] [--vibe auto|<id>|random]
 node engine/cli.js run     spec.json [--vibe auto|<id>|random] [--out DIR] [--all-formats]
 node engine/cli.js review  <output-dir>
 node engine/cli.js eval    <output-dir>
@@ -259,6 +287,11 @@ node engine/cli.js voices
 
 | Flag | Values | Notes |
 |---|---|---|
+| `--mode` | `launch`, `feature`, `hackathon`, `walkthrough`, `tutorial`, `short`, `webpage` | Storytelling structure; `webpage` films a real page |
+| `--idea` | text | Product name and optional tagline (`"Brand — tagline"`) |
+| `--url` | URL | Live app/page URL (in `page` mode: capture this webpage; optional `--cmd` starts its dev server) |
+| `--html` / `--page` | path or URL | Capture a local HTML page, or pass a URL as shorthand for `--url` |
+| `--repo` | git URL or path | Clone/inspect a repo; in `page` mode captures its local landing page if present |
 | `--format` | `16:9`, `9:16`, `1:1` (or `portrait` / `landscape` / `square`) | Single output ratio |
 | `--all-formats` | flag | Render all three ratios from one spec |
 | `--quality` / `--fps` | `720p`, `1080p` / `30`, `60` | Output resolution and frame rate |

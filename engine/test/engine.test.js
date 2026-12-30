@@ -5,16 +5,18 @@ import { tmpdir } from 'node:os'
 import { readFile, writeFile, rm, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
-  buildChapters, buildSrt, fixScript, generateDirections, generateScript, normalizeFormat, resolveQuality, resolveVoice, scoreScript, slugify, snapDurationToBeat,
+  buildChapters, buildSrt, createStoryboard, enrichScenesWithVisuals, fixScript, generateCreativeBrief, generateDirections, generateScript, generateStoryboardOptions, normalizeFormat, resolveQuality, resolveVoice, scoreScript, scoreStoryboardOption, slugify, snapDurationToBeat, validateStoryboard,
 } from '../brain.js'
-import { detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, realignCueText, wavDuration } from '../voice.js'
+import { analyzeClipPcm, detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, realignCueText, wavDuration } from '../voice.js'
 import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
 import { inspectRepoForSpec, loadDataUri, parseArgs } from '../cli.js'
-import { buildReviewHtml } from '../review.js'
-import { captureTerminalCommands } from '../capture.js'
+import { buildReviewHtml, startReviewServer } from '../review.js'
+import { CAPTURE_HIDE_CSS, captureTerminalCommands, isRejectedScreenState, resolveDemoInputValue } from '../capture.js'
 import { getCachedVoice, hashSceneKey, saveCachedVoice } from '../cache.js'
-import { LOUDNORM_FILTER, MUSIC_STYLES, hasAudioStream, synthesizeMusicWav } from '../edit.js'
+import { LOUDNORM_FILTER, MUSIC_STYLES, hasAudioStream, synthesizeMusicWav, synthesizeSfxEventsWav } from '../edit.js'
 import { DIRECTIONS, resolveDirection } from '../direction.js'
+import { MOTION_SYSTEM, computeRevealTimes, enforceTransitionCap } from '../motion.js'
+import { applyCritiqueFixes, reviewAsStrictEditor } from '../critique.js'
 
 test('resolveVoice selects Indian, US, and UK male/female voices', () => {
   const inMale = resolveVoice('auto', { accent: 'in', gender: 'male' })
@@ -103,6 +105,26 @@ test('voice helpers normalize text and measure WAV/MP3 buffers', () => {
   mp3[3] = 0x00
   const dur = mp3Duration(mp3)
   assert.ok(Math.abs(dur - 1152 / 44100) < 0.001)
+})
+
+test('analyzeClipPcm finds speech bounds and long internal pauses in PCM', () => {
+  const sr = 24000
+  const tone = (sec) => {
+    const n = Math.round(sr * sec)
+    const b = Buffer.alloc(n * 2)
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 220 * i) / sr) * 8000), i * 2)
+    return b
+  }
+  const silence = (sec) => Buffer.alloc(Math.round(sr * sec) * 2)
+  const pcm = Buffer.concat([tone(0.5), silence(1.0), tone(0.5), silence(0.7), tone(0.3)])
+  const info = analyzeClipPcm(pcm, sr)
+  assert.ok(info)
+  assert.equal(info.gaps.length, 2)
+  assert.ok(Math.abs(info.gaps[0].start - 0.5) < 0.03)
+  assert.ok(Math.abs(info.gaps[0].end - 1.5) < 0.03)
+  assert.ok(Math.abs(info.start) < 0.05)
+  assert.ok(Math.abs(info.end - 3.0) < 0.1)
+  assert.equal(analyzeClipPcm(Buffer.alloc(0), sr), null)
 })
 
 test('evaluateOutput fails cleanly when output directory is missing', async () => {
@@ -307,6 +329,102 @@ test('buildReviewHtml renders timeline editor for project scenes', () => {
   assert.match(html, /Save review-spec\.json/)
 })
 
+test('enrichScenesWithVisuals assigns distinct visualTypes and topic-derived diagram nodes', () => {
+  const scenes = generateScript({ idea: 'inktrap: Rust kernel secret leak blocker', audience: 'developers', lengthSec: 30 })
+  assert.ok(scenes.length >= 3)
+  const types = new Set(scenes.map((s) => s.visualType))
+  assert.ok(types.size >= 3)
+  const diag = enrichScenesWithVisuals(
+    [{ role: 'Point', visualType: 'diagram', text: 'inktrap inks any process touching secrets and traps outbound kernel leaks.' }],
+    { idea: 'inktrap', isDemo: true },
+  )[0]
+  assert.equal(diag.nodes.length, 4)
+  assert.ok(!diag.nodes.includes('Vector DB'))
+})
+
+test('createStoryboard outputs editable schema and validateStoryboard rejects placeholders and missing evidence', () => {
+  const scenes = generateScript({ idea: 'Vidsmith video engine', audience: 'developers', lengthSec: 30 })
+  const sb = createStoryboard({ idea: 'Vidsmith video engine', mode: 'launch' }, scenes, { format: '16:9' })
+  assert.equal(sb.scenes.length, scenes.length)
+  for (const s of sb.scenes) {
+    assert.ok(s.goal && s.shot && s.evidence && s.onScreenText && s.narration && s.camera && s.transition && s.duration > 0)
+  }
+  const ok = validateStoryboard(sb)
+  assert.equal(ok.valid, true)
+
+  const badEv = { ...sb, scenes: [{ ...sb.scenes[0], evidence: null }] }
+  assert.equal(validateStoryboard(badEv).valid, false)
+
+  const badPlaceholder = { ...sb, scenes: [{ ...sb.scenes[0], nodes: ['Client', 'API', 'Vector DB', 'LLM'] }] }
+  assert.equal(validateStoryboard(badPlaceholder).valid, false)
+})
+
+test('video types in engine/types/ produce distinct structures, pacing, and input checks', async () => {
+  const { VIDEO_TYPES, validateTypeInputs } = await import('../types/index.js')
+  const ids = Object.keys(VIDEO_TYPES)
+  assert.deepEqual(ids.sort(), ['feature', 'hackathon', 'launch', 'short', 'tutorial', 'walkthrough', 'webpage'])
+
+  const launch = generateScript({ idea: 'Vidsmith', mode: 'launch', lengthSec: 35 })
+  const feature = generateScript({ idea: 'Vidsmith', mode: 'feature', lengthSec: 30 })
+  const hackathon = generateScript({ idea: 'Vidsmith', mode: 'hackathon', lengthSec: 120 })
+  const walkthrough = generateScript({ idea: 'Vidsmith', mode: 'walkthrough', lengthSec: 90 })
+  const tutorial = generateScript({ idea: 'Vidsmith', mode: 'tutorial', lengthSec: 90, commands: ['npm test', 'npm run build'] })
+  const short = generateScript({ idea: 'Vidsmith', mode: 'short', lengthSec: 22 })
+
+  assert.ok(launch.length >= 5)
+  assert.equal(feature.length, 3)
+  assert.ok(hackathon.filter((s) => s.role === 'Demo').reduce((n, s) => n + s.duration, 0) >= 60)
+  assert.ok(walkthrough.every((s) => Boolean(s.step)))
+  assert.ok(tutorial.some((s) => s.shot === 'terminal'))
+  assert.ok(short.length >= 3)
+
+  assert.equal(validateTypeInputs('hackathon', { idea: 'App', requireProduct: true }).ok, false)
+  assert.equal(validateTypeInputs('hackathon', { idea: 'App', url: 'http://localhost:5173', requireProduct: true }).ok, true)
+})
+
+test('Phase 4 voice pronunciation dictionary and phrase-based captions never end on a/the/on', async () => {
+  const { chunkText } = await import('../brain.js')
+  const spoken = normalizeSpokenText('Run npm test on CLI for 1080p JSON at https://vidsmith.dev')
+  assert.match(spoken, /N P M/i)
+  assert.match(spoken, /C L I/i)
+  assert.match(spoken, /1080 p/i)
+  assert.match(spoken, /jay-son/i)
+  assert.ok(!/https?:\/\//i.test(spoken))
+
+  const chunks = chunkText('Watch the app render a clean frame on the screen today.', 3)
+  assert.ok(chunks.length >= 2)
+  for (let i = 0; i < chunks.length - 1; i++) {
+    const last = chunks[i].split(/\s+/).pop().toLowerCase().replace(/[^a-z]/g, '')
+    assert.ok(!['a', 'an', 'the', 'on'].includes(last), `Chunk "${chunks[i]}" ended on weak word "${last}"`)
+  }
+})
+
+test('Phase 5 eval.js fails on placeholder text, repeated shots, missing evidence, and low product ratio', async () => {
+  const dir = join(tmpdir(), `vidsmith-eval-gate-${Date.now()}`)
+  await mkdir(dir, { recursive: true })
+  try {
+    await writeFile(join(dir, 'project.json'), JSON.stringify({
+      spec: { mode: 'launch', url: 'http://localhost:5173', format: '16:9', quality: '720p', voiceover: 'off', music: 'off' },
+      scenes: [],
+    }))
+    await writeFile(join(dir, 'storyboard.json'), JSON.stringify({
+      mode: 'launch',
+      scenes: [
+        { id: '1', shot: 'kinetic-headline', onScreenText: 'Vector DB', narration: 'Vector DB placeholder', evidence: null, duration: 5 },
+        { id: '2', shot: 'kinetic-headline', onScreenText: 'Second', narration: 'Second scene', evidence: { kind: 'user-input', source: 'idea' }, duration: 5 },
+      ],
+    }))
+    const res = await evaluateOutput(dir)
+    const byName = Object.fromEntries(res.checks.map((c) => [c.name, c]))
+    assert.equal(byName['storyboard-placeholder-text'].status, 'FAIL')
+    assert.equal(byName['storyboard-evidence'].status, 'FAIL')
+    assert.equal(byName['storyboard-repeated-shots'].status, 'FAIL')
+    assert.equal(byName['product-footage-ratio'].status, 'FAIL')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('skill and release engine copies stay synchronized with source', async () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
   const skillMain = await readFile(join(root, 'skill', 'vidsmith-video', 'SKILL.md'), 'utf8')
@@ -315,10 +433,248 @@ test('skill and release engine copies stay synchronized with source', async () =
   assert.equal(skillOpenCode, skillMain)
   assert.equal(skillRelease, skillMain)
 
-  const engineFiles = ['cli.js', 'brain.js', 'direction.js', 'cache.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'review.js', 'edit.js', 'eval.js', 'package.json']
+  const engineFiles = ['cli.js', 'brain.js', 'direction.js', 'cache.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'review.js', 'edit.js', 'eval.js', 'motion.js', 'critique.js', 'page.js', 'package.json']
   for (const file of engineFiles) {
     const src = await readFile(join(root, 'engine', file), 'utf8')
     const rel = await readFile(join(root, 'release', 'vidsmith-skill-engine', 'engine', file), 'utf8')
     assert.equal(rel, src, `release/vidsmith-skill-engine/engine/${file} is out of sync with engine/${file}`)
   }
+  for (const file of ['feature.js', 'hackathon.js', 'index.js', 'launch.js', 'short.js', 'tutorial.js', 'walkthrough.js', 'webpage.js']) {
+    const src = await readFile(join(root, 'engine', 'types', file), 'utf8')
+    const rel = await readFile(join(root, 'release', 'vidsmith-skill-engine', 'engine', 'types', file), 'utf8')
+    assert.equal(rel, src, `release/vidsmith-skill-engine/engine/types/${file} is out of sync with engine/types/${file}`)
+  }
+})
+
+test('Creative brief cites sources and generates 3 distinct scored storyboard options', () => {
+  const cb = generateCreativeBrief(
+    { idea: 'Vidsmith Studio', audience: 'developers', url: 'http://localhost:4173' },
+    { description: 'Programmable video studio', pkgPath: 'package.json', readmePath: 'README.md' },
+  )
+  assert.ok(cb.audience.source && cb.pain.source && cb.promise.source && cb.proof.source)
+  const res = generateStoryboardOptions({ idea: 'Vidsmith Studio', mode: 'launch', isDemo: true }, cb)
+  assert.equal(res.hooks.length, 3)
+  assert.equal(res.options.length, 3)
+  assert.equal(new Set(res.options.map((o) => o.structure)).size, 3)
+  for (const opt of res.options) {
+    const sc = scoreStoryboardOption(opt.storyboard, cb)
+    assert.ok(sc.clarity > 0 && sc.proof > 0 && sc.first3s > 0 && sc.overall > 0)
+  }
+})
+
+test('capture.js helpers hide overlays, supply realistic demo data, and reject bad screens', () => {
+  assert.match(CAPTURE_HIDE_CSS, /scrollbar-width:\s*none/i)
+  assert.match(CAPTURE_HIDE_CSS, /vite-error-overlay/i)
+  assert.match(resolveDemoInputValue('test', 'email'), /@/)
+  assert.equal(isRejectedScreenState({ text: '', hasVisualContent: false }).rejected, true)
+  assert.equal(isRejectedScreenState({ text: '404 Page Not Found', hasVisualContent: true }).rejected, true)
+  assert.equal(isRejectedScreenState({ text: 'Loading...', isLoadingOnly: true }).rejected, true)
+  assert.equal(isRejectedScreenState({ text: 'Welcome to Vidsmith Studio dashboard', hasVisualContent: true }).rejected, false)
+})
+
+test('motion.js enforces <= 2 transitions, beat reveals, and edit.js synthesizes quiet SFX', () => {
+  assert.ok(MOTION_SYSTEM.easings.enter && MOTION_SYSTEM.durations.enter > 0 && MOTION_SYSTEM.stagger.bullet > 0)
+  const capped = enforceTransitionCap([
+    { transition: 'fade' },
+    { transition: 'pan-slide' },
+    { transition: 'halftone' },
+    { transition: 'zoom-morph' },
+  ], 2)
+  const unique = new Set(capped.map((s) => s.transition).filter((t) => t && t !== 'none'))
+  assert.ok(unique.size <= 2)
+
+  const reveals = computeRevealTimes({ sceneStart: 0, sceneDur: 6, count: 3, bpm: 120, cues: [{ start: 1.2 }] })
+  assert.equal(reveals.length, 3)
+
+  const sfx = synthesizeSfxEventsWav({ durationSec: 5, clicks: [1.1], reveals: [2.0], ctaTime: 4.0 })
+  assert.ok(Buffer.isBuffer(sfx) && sfx.length > 44)
+  assert.equal(sfx.slice(0, 4).toString('ascii'), 'RIFF')
+})
+
+test('critique.js does not pass solely on technical checks and applies timestamped fixes', () => {
+  const sb = {
+    mode: 'launch',
+    scenes: [
+      { role: 'Hook', shot: 'title-card', onScreenText: 'This is a way too long opening headline for a fast video hook', narration: 'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen', duration: 6 },
+      { role: 'Demo', shot: 'full-bleed-ui', onScreenText: 'Live UI', narration: 'Watch it run.', duration: 4 },
+      { role: 'Point', shot: 'full-bleed-ui', onScreenText: 'Repeated shot', narration: 'Another point here.', duration: 4 },
+    ],
+  }
+  const report = reviewAsStrictEditor({
+    storyboard: sb,
+    project: { spec: { mode: 'launch', url: 'http://localhost:4173' } },
+    samples: [{ second: 0, size: 50000 }, { second: 1, size: 500 }],
+    techEval: { passed: true, checks: [] },
+  })
+  assert.equal(report.technicalPassed, true)
+  assert.equal(report.passed, false)
+  assert.ok(report.problems.some((p) => p.timestamp === '00:01'))
+  const { storyboard: fixedSb, applied } = applyCritiqueFixes(sb, report.problems)
+  assert.ok(applied.length > 0)
+  assert.notEqual(fixedSb.scenes[0].shot, 'title-card')
+})
+
+test('review.js supports reorder, delete, shot swap, clip upload, and single-scene regenerate', async () => {
+  const tmpDir = join(tmpdir(), `vidsmith-rev-${Date.now()}`)
+  await mkdir(join(tmpDir, 'voice'), { recursive: true })
+  const proj = {
+    spec: { idea: 'Demo', voice: 'priya', voiceover: 'off' },
+    scenes: [
+      { id: 's1', role: 'Hook', shot: 'full-bleed-ui', text: 'First scene', onScreenText: 'First' },
+      { id: 's2', role: 'CTA', shot: 'split', text: 'Second scene', onScreenText: 'Second' },
+    ],
+    timings: [{ start: 0, duration: 3 }, { start: 3, duration: 3 }],
+  }
+  await writeFile(join(tmpDir, 'project.json'), JSON.stringify(proj, null, 2))
+  const html = buildReviewHtml(proj)
+  assert.match(html, /Move up|↑/)
+  assert.match(html, /Delete/)
+  assert.match(html, /Regenerate scene & voice/)
+  assert.match(html, /Shot: /)
+
+  const srv = await startReviewServer(tmpDir, 0)
+  try {
+    const upRes = await fetch(`${srv.url}/api/scene/0/clip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: 'my-clip.mp4', dataBase64: Buffer.from('fake-mp4').toString('base64') }),
+    })
+    assert.equal(upRes.status, 200)
+    const upJson = await upRes.json()
+    assert.equal(upJson.ok, true)
+
+    const regRes = await fetch(`${srv.url}/api/scene/1/regenerate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scene: { text: 'Updated second scene', shot: 'device-frame' } }),
+    })
+    assert.equal(regRes.status, 200)
+    const updatedProj = JSON.parse(await readFile(join(tmpDir, 'project.json'), 'utf8'))
+    assert.equal(updatedProj.scenes[1].text, 'Updated second scene')
+    assert.equal(updatedProj.scenes[1].shot, 'device-frame')
+  } finally {
+    srv.close()
+    await rm(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('critique.js detects static hold from 1fps samples and creativeBrief extracts README pain', () => {
+  const cb = generateCreativeBrief({ idea: 'Vidsmith' }, {
+    repoName: 'vidsmith',
+    description: 'Turn any repo into a video',
+    pkgPath: 'package.json',
+    readmePath: 'README.md',
+    readmeText: '# Vidsmith\n\n## Why Vidsmith\nMaking a demo video usually means recording 14 takes and hand-timing subtitles.\n',
+    scripts: { test: 'node --test', build: 'vite build' },
+  })
+  assert.match(cb.pain.text, /14 takes/)
+  assert.equal(cb.pain.source, 'README.md#Why')
+  assert.match(cb.proof.text, /test, build/)
+
+  const rev = reviewAsStrictEditor({
+    storyboard: {
+      mode: 'launch',
+      scenes: [
+        { role: 'Hook', shot: 'full-bleed-ui', narration: 'Open fast on the app.', onScreenText: 'Open fast', duration: 4 },
+        { role: 'CTA', shot: 'split', narration: 'Try it today.', onScreenText: 'Try it', duration: 4 },
+      ],
+    },
+    project: { spec: { url: 'http://localhost:4173', mode: 'launch' } },
+    samples: [
+      { second: 0, size: 50000 },
+      { second: 1, size: 50020 },
+      { second: 2, size: 50010 },
+      { second: 3, size: 50030 },
+      { second: 4, size: 50015 },
+      { second: 5, size: 92000 },
+    ],
+    techEval: { passed: true, checks: [] },
+  })
+  assert.equal(rev.passed, false)
+  assert.ok(rev.problems.some((p) => /near-static visual hold/i.test(p.problem)))
+})
+
+test('webpage pipeline: theme contrast, landing page HTML, page storyboard, and page-shot preservation', async () => {
+  const {
+    buildLandingContent, buildPageStoryboard, buildThemeFromColors, classifySection,
+    contrastRatio, extractPageBrand, narrationForSection, pageViewport, parseCssColor, renderLandingHtml,
+  } = await import('../page.js')
+
+  const vp = pageViewport('9:16', '720p')
+  assert.deepEqual([vp.width, vp.height, vp.vw, vp.vh], [720, 1280, 405, 720])
+  assert.ok(vp.dsf >= 1.5)
+  const wide = pageViewport('16:9', '1080p')
+  assert.deepEqual([wide.width, wide.height, wide.vw, wide.vh], [1920, 1080, 1280, 720])
+
+  const theme = buildThemeFromColors({ bg: '#0b0d12', fg: '#f5f2ea', accent: '#ff5a2a' })
+  assert.equal(theme.bg, '#0b0d12')
+  assert.equal(theme.fg, '#f5f2ea')
+  assert.equal(theme.accent, '#ff5a2a')
+  assert.ok(contrastRatio(theme.bg, theme.fg) >= 4.5)
+  const fixedTheme = buildThemeFromColors({ bg: '#ffffff', fg: '#fafafa', accent: '#ffffff' })
+  assert.ok(contrastRatio(fixedTheme.bg, fixedTheme.fg) >= 4.2)
+  assert.notEqual(fixedTheme.accent, '#ffffff')
+  assert.equal(parseCssColor('rgb(255, 90, 42)').r, 255)
+  assert.equal(parseCssColor('#fff').g, 255)
+
+  const brand = extractPageBrand({
+    title: 'Nimbus — analytics that ship themselves',
+    description: 'Programmable video studio',
+    bodyColor: 'rgb(20, 20, 24)',
+    bodyBg: 'rgb(245, 242, 234)',
+    samples: [{ type: 'button', bg: 'rgb(255, 90, 42)', area: 4200 }],
+  })
+  assert.equal(brand.brandName, 'Nimbus')
+  assert.equal(brand.theme.accent, '#ff5a2a')
+
+  assert.equal(classifySection({ hasH1: true, heading: 'Analytics that ship themselves', paragraphs: ['Meet Nimbus'], buttons: ['Get started'] }, 0, 4), 'hero')
+  assert.equal(classifySection({ heading: 'Ready?', paragraphs: ['Start'], buttons: ['Get started'] }, 3, 4), 'cta')
+
+  const narration = narrationForSection(
+    { heading: 'Less busywork', bullets: ['One place for the flow', 'No copy-paste between tools'] },
+    { index: 1, total: 4, brand: 'Nimbus', kind: 'feature' },
+  )
+  assert.match(narration, /Less busywork/)
+  assert.ok(narration.split(/\s+/).length <= 25)
+
+  const direction = resolveDirection('brutal-poster', { idea: 'Nimbus', seed: '1' })
+  const content = buildLandingContent({
+    spec: { idea: 'Nimbus — analytics that ship themselves', audience: 'ops teams', mode: 'webpage', lengthSec: 24 },
+    direction,
+  })
+  const html = renderLandingHtml({ content, theme, direction, spec: {} })
+  assert.match(html, /<section class="hero"/)
+  assert.match(html, /Nimbus/)
+  assert.doesNotMatch(html, /undefined|\[object Object\]/)
+
+  const pageInfo = {
+    brandName: 'Nimbus',
+    title: 'Nimbus — analytics that ship themselves',
+    sourceUrl: 'https://nimbus.example',
+    sections: [
+      { id: 'hero', hasH1: true, heading: 'Analytics that ship themselves', paragraphs: ['Meet Nimbus, the workspace built to ship the whole flow.'], buttons: ['Get started'], pxWidth: 1280, pxHeight: 720, imagePath: 'shots/01.png' },
+      { id: 'features', heading: 'Less busywork, more output', bullets: ['One place for the flow', 'No copy-paste between tools'], pxWidth: 1280, pxHeight: 1500, imagePath: 'shots/02.png' },
+      { id: 'proof', heading: 'Nimbus in three lines', cells: [{ label: '01', value: 'Less busywork' }, { label: '02', value: 'Meet Nimbus' }], pxWidth: 1280, pxHeight: 720, imagePath: 'shots/03.png' },
+      { id: 'cta', heading: 'Try Nimbus today', paragraphs: ['Start with one run.'], buttons: ['Get started'], pxWidth: 1280, pxHeight: 720, imagePath: 'shots/04.png' },
+    ],
+  }
+  const scenes = buildPageStoryboard(pageInfo, { idea: 'Nimbus', lengthSec: 24 }, { format: '16:9', quality: '720p', rate: 1 })
+  assert.ok(scenes.length >= 3)
+  assert.equal(scenes[0].shot, 'page-hero')
+  for (let i = 0; i < scenes.length; i++) {
+    assert.ok(scenes[i].customImage)
+    assert.equal(scenes[i].evidence.kind, 'page-section')
+    assert.ok(scenes[i].pageMotion)
+    assert.ok(scenes[i].pageSection)
+    assert.ok(scenes[i].onScreenText.split(/\s+/).length <= 11)
+    if (i > 0) assert.notEqual(scenes[i].shot, scenes[i - 1].shot)
+  }
+
+  const sb = createStoryboard({ idea: 'Nimbus', mode: 'webpage', isDemo: true }, scenes, { format: '16:9', quality: '720p', voice: 'kabir' })
+  const check = validateStoryboard(sb, { mode: 'webpage' })
+  assert.equal(check.valid, true, check.errors.join('; '))
+  assert.equal(sb.scenes[0].shot, 'page-hero')
+  assert.equal(sb.scenes[0].customImage, scenes[0].customImage)
+  assert.equal(sb.scenes[0].evidence.kind, 'page-section')
+  for (const s of sb.scenes) assert.ok(s.pageMotion && s.pageSection)
 })

@@ -1,0 +1,124 @@
+// Vidsmith unified motion system — shared easing curves, durations, stagger rules,
+// beat/word sync helpers, and transition style cap (<= 2 transition styles per video).
+
+export const MOTION_SYSTEM = {
+  version: 1,
+  easings: {
+    enter: [0.16, 1, 0.3, 1],
+    exit: [0.7, 0, 0.84, 0],
+    standard: [0.4, 0, 0.2, 1],
+    emphasis: [0.34, 1.56, 0.64, 1],
+  },
+  durations: {
+    micro: 0.18,
+    enter: 0.36,
+    transition: 0.32,
+    zoom: 0.55,
+    exit: 0.24,
+  },
+  stagger: {
+    bullet: 0.14,
+    node: 0.16,
+    pill: 0.10,
+    card: 0.18,
+    maxStagger: 0.60,
+  },
+  maxTransitionStyles: 2,
+}
+
+export function cubicBezierAt(p1x, p1y, p2x, p2y, t) {
+  const clamped = Math.max(0, Math.min(1, t))
+  const cx = 3 * p1x
+  const bx = 3 * (p2x - p1x) - cx
+  const ax = 1 - cx - bx
+  const cy = 3 * p1y
+  const by = 3 * (p2y - p1y) - cy
+  const ay = 1 - cy - by
+
+  let u = clamped
+  for (let i = 0; i < 6; i++) {
+    const x = ((ax * u + bx) * u + cx) * u - clamped
+    const dx = (3 * ax * u + 2 * bx) * u + cx
+    if (Math.abs(x) < 1e-5 || Math.abs(dx) < 1e-5) break
+    u -= x / dx
+  }
+  u = Math.max(0, Math.min(1, u))
+  return ((ay * u + by) * u + cy) * u
+}
+
+export function easeWith(name, t) {
+  const curve = MOTION_SYSTEM.easings[name] || MOTION_SYSTEM.easings.standard
+  return cubicBezierAt(curve[0], curve[1], curve[2], curve[3], t)
+}
+
+/**
+ * Enforce at most `maxStyles` (default 2) distinct non-"none" transition styles per video.
+ */
+export function enforceTransitionCap(scenes = [], maxStyles = MOTION_SYSTEM.maxTransitionStyles, primaryStyle = 'fade') {
+  const seen = []
+  const fallback = primaryStyle && primaryStyle !== 'none' ? primaryStyle : 'fade'
+  return (scenes || []).map((sc, idx) => {
+    const raw = String(sc.transition || '').trim()
+    if (!raw || raw === 'none') {
+      return idx === 0 ? { ...sc, transition: 'fade' } : { ...sc, transition: 'none' }
+    }
+    if (!seen.includes(raw)) {
+      if (seen.length < maxStyles) {
+        seen.push(raw)
+        return sc
+      }
+      const replacement = seen[seen.length - 1] || fallback
+      return { ...sc, transition: replacement }
+    }
+    return sc
+  })
+}
+
+/**
+ * Compute beat-and-word-aligned reveal timestamps for a scene's bullets/nodes.
+ */
+export function computeRevealTimes({ sceneStart = 0, sceneDur = 4, count = 0, bpm = 120, cues = [] } = {}) {
+  const safeBpm = Math.max(60, Math.min(200, Number(bpm) || 120))
+  const beatSec = 60 / safeBpm
+  const step = MOTION_SYSTEM.stagger.bullet
+  const out = []
+  const sceneCues = (cues || []).filter((c) => c.start >= sceneStart && c.start < sceneStart + sceneDur)
+  for (let i = 0; i < count; i++) {
+    const rawLocal = 0.28 + Math.min(MOTION_SYSTEM.stagger.maxStagger * (i + 1) / Math.max(1, count), i * step + 0.12)
+    const cueMatch = sceneCues[i] ? (sceneCues[i].start - sceneStart) : null
+    const targetLocal = cueMatch !== null && cueMatch > 0.1 ? cueMatch : rawLocal
+    const snapped = Math.round(targetLocal / (beatSec * 0.5)) * (beatSec * 0.5)
+    out.push(Math.max(0.15, Math.min(Math.max(0.2, sceneDur - 0.3), snapped)))
+  }
+  return out
+}
+
+/**
+ * Return inline JS helpers so `render.js` browser canvas shares the exact same motion curves & timings.
+ */
+export function motionSystemInlineScript() {
+  return `
+var MOTION = ${JSON.stringify(MOTION_SYSTEM)};
+function cubicBezier(p1x,p1y,p2x,p2y,t){
+  var c=Math.max(0,Math.min(1,t));
+  var cx=3*p1x,bx=3*(p2x-p1x)-cx,ax=1-cx-bx;
+  var cy=3*p1y,by=3*(p2y-p1y)-cy,ay=1-cy-by;
+  var u=c;
+  for(var i=0;i<5;i++){
+    var x=((ax*u+bx)*u+cx)*u-c;
+    var dx=(3*ax*u+2*bx)*u+cx;
+    if(Math.abs(x)<1e-4||Math.abs(dx)<1e-4)break;
+    u-=x/dx;
+  }
+  u=Math.max(0,Math.min(1,u));
+  return ((ay*u+by)*u+cy)*u;
+}
+function easeCurve(name,t){
+  var k=MOTION.easings[name]||MOTION.easings.standard;
+  return cubicBezier(k[0],k[1],k[2],k[3],t);
+}
+function easeOut(t){return easeCurve('enter',t);}
+function easeInOut(t){return easeCurve('standard',t);}
+function easeEmphasis(t){return easeCurve('emphasis',t);}
+`
+}

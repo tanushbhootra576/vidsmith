@@ -357,6 +357,48 @@ export function synthesizeMusicWav({ music = 'ambient', bpm = 120, durationSec =
   return encodeWavPcm16(mix, sr)
 }
 
+/**
+ * Synthesizes quiet SFX ONLY for clicks, reveals, and the final CTA.
+ */
+export function synthesizeSfxEventsWav({ durationSec = 0, clicks = [], reveals = [], ctaTime = null } = {}) {
+  if (!(durationSec > 0)) return null
+  const hasAny = (clicks && clicks.length) || (reveals && reveals.length) || (ctaTime !== null && ctaTime >= 0)
+  if (!hasAny) return null
+  const sr = 44100
+  const n = Math.max(1, Math.ceil(durationSec * sr))
+  const mix = new Float32Array(n)
+
+  const addChime = (startSec, durSec, f0, f1, gain) => {
+    const start = Math.max(0, Math.floor(startSec * sr))
+    if (start >= n) return
+    const end = Math.min(n, start + Math.max(1, Math.floor(durSec * sr)))
+    for (let i = start; i < end; i++) {
+      const t = (i - start) / sr
+      const p = Math.min(1, t / Math.max(0.01, durSec))
+      const env = (t < 0.004 ? t / 0.004 : Math.exp(-(t - 0.004) / Math.max(0.015, durSec * 0.45) * 4)) * (1 - p * 0.2)
+      const freq = f0 + (f1 - f0) * p
+      mix[i] += Math.sin(2 * Math.PI * freq * t) * gain * env
+    }
+  }
+
+  for (const t of (clicks || [])) {
+    if (Number.isFinite(t) && t >= 0 && t < durationSec) {
+      addChime(t, 0.032, 1180, 420, 0.06)
+    }
+  }
+  for (const t of (reveals || [])) {
+    if (Number.isFinite(t) && t > 0 && t < durationSec) {
+      addChime(t, 0.12, 480, 740, 0.04)
+    }
+  }
+  if (Number.isFinite(ctaTime) && ctaTime >= 0 && ctaTime < durationSec) {
+    addChime(ctaTime, 0.26, 523.25, 523.25, 0.045)
+    addChime(ctaTime + 0.05, 0.26, 659.25, 659.25, 0.04)
+  }
+
+  return encodeWavPcm16(mix, sr)
+}
+
 export async function hasAudioStream(filePath) {
   const bin = await getFfmpegBin()
   if (!bin) return false
@@ -432,7 +474,7 @@ export async function editVideo({ inputVideo, srtPath, clips = [], voiceDir, cap
  * Pipes deterministic JPEG frames from `writeFrames(pushFrame)` into FFmpeg
  * and muxes optional voiceover clips with -14 LUFS mastering directly to MP4.
  */
-export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durationSec, musicWav = null, musicTrack = null, outMp4, writeFrames }) {
+export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durationSec, musicWav = null, musicTrack = null, sfxWav = null, outMp4, writeFrames }) {
   const bin = await getFfmpegBin()
   if (!bin) {
     return { ok: false, reason: 'ffmpeg not found (install imageio-ffmpeg via pip or winget install Gyan.FFmpeg)' }
@@ -440,6 +482,7 @@ export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durati
 
   const tempDir = await mkdtemp(join(tmpdir(), 'vidsmith-mux-'))
   let musicInput = null
+  let sfxInput = null
   try {
     if (musicWav) {
       musicInput = join(tempDir, 'music.wav')
@@ -452,6 +495,10 @@ export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durati
     } else if (typeof musicTrack === 'string' && existsSync(musicTrack)) {
       musicInput = musicTrack
     }
+    if (sfxWav) {
+      sfxInput = join(tempDir, 'sfx.wav')
+      await writeFile(sfxInput, sfxWav)
+    }
 
     const args = ['-y', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0']
     const validClips = (clips || []).filter((c) => voiceDir && existsSync(join(voiceDir, c.file)))
@@ -463,12 +510,19 @@ export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durati
       musicIdx = 1 + validClips.length
       args.push('-i', musicInput)
     }
+    let sfxIdx = -1
+    if (sfxInput) {
+      sfxIdx = 1 + validClips.length + (musicInput ? 1 : 0)
+      args.push('-i', sfxInput)
+    }
 
     const filterParts = []
     const audioLabels = []
     if (validClips.length > 0) {
       validClips.forEach((c, i) => {
         const ms = Math.max(0, Math.round((c.offset || 0) * 1000))
+        // Clips are already trimmed and pause-tightened by voice.js; only pad
+        // them onto the timeline here (silenceremove here used to drop speech).
         filterParts.push(`[${i + 1}:a]adelay=${ms}|${ms}[a${i}]`)
         audioLabels.push(`[a${i}]`)
       })
@@ -477,21 +531,38 @@ export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durati
     }
     if (musicIdx >= 0) {
       const dur = durationSec && durationSec > 0 ? durationSec.toFixed(3) : null
-      const fadeStart = dur ? Math.max(0, Number(dur) - 1.2).toFixed(3) : '0'
+      const fadeDur = 0.45
+      const fadeStart = dur ? Math.max(0, Number(dur) - fadeDur).toFixed(3) : '0'
       const trim = dur ? `atrim=0:${dur},` : ''
-      filterParts.push(`[${musicIdx}:a]${trim}volume=0.22,afade=t=out:st=${fadeStart}:d=1.2[music]`)
+      filterParts.push(`[${musicIdx}:a]${trim}volume=0.22,afade=t=out:st=${fadeStart}:d=${fadeDur}[music]`)
     }
+    if (sfxIdx >= 0) {
+      const dur = durationSec && durationSec > 0 ? durationSec.toFixed(3) : null
+      const trim = dur ? `atrim=0:${dur},` : ''
+      filterParts.push(`[${sfxIdx}:a]${trim}volume=0.45[sfx]`)
+    }
+
+    const finalInputs = []
     const mixVoiceAndMusic = validClips.length > 0 && musicIdx >= 0
     if (mixVoiceAndMusic) {
-      filterParts.push(`[voice][music]amix=inputs=2:duration=longest:normalize=0,${LOUDNORM_FILTER}[aout]`)
+      filterParts.push(`[voice]asplit=2[vmain][vsc]`)
+      filterParts.push(`[music][vsc]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=250[ducked]`)
+      finalInputs.push('[vmain]', '[ducked]')
     } else if (validClips.length > 0) {
-      filterParts.push(`[voice]${LOUDNORM_FILTER}[aout]`)
+      finalInputs.push('[voice]')
     } else if (musicIdx >= 0) {
-      filterParts.push(`[music]${LOUDNORM_FILTER}[aout]`)
+      finalInputs.push('[music]')
+    }
+    if (sfxIdx >= 0) finalInputs.push('[sfx]')
+
+    if (finalInputs.length > 1) {
+      filterParts.push(`${finalInputs.join('')}amix=inputs=${finalInputs.length}:duration=longest:normalize=0,${LOUDNORM_FILTER},alimiter=limit=0.89[aout]`)
+    } else if (finalInputs.length === 1) {
+      filterParts.push(`${finalInputs[0]}${LOUDNORM_FILTER},alimiter=limit=0.89[aout]`)
     }
 
     if (filterParts.length > 0) {
-      args.push('-filter_complex', filterParts.join(';'), '-map', '0:v', '-map', '[aout]', '-c:a', 'aac', '-b:a', '192k')
+      args.push('-filter_complex', filterParts.join(';'), '-map', '0:v', '-map', '[aout]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2')
     } else {
       args.push('-map', '0:v')
     }

@@ -5,8 +5,11 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { getFfmpegBin, runFfmpeg, LOUDNORM_FILTER } from './edit.js'
-import { estimateSeconds } from './brain.js'
+import { EVIDENCE_KINDS, estimateSeconds } from './brain.js'
+import { getVideoType } from './types/index.js'
 import { videoSize } from './render.js'
+
+const PLACEHOLDER_RE = /\b(Vector DB|Manual setup & guesswork|Automated & repeatable|Verified on first run|Scanning environment and policies|Zero manual stitching|Zero manual cuts|Lorem ipsum|TODO)\b/i
 
 const AI_BUZZWORDS = [
   'unlock', 'seamless', 'seamlessly', 'game-changer', 'game changer',
@@ -80,6 +83,69 @@ function measureLoudness(bin, filePath) {
       }
     })
   })
+}
+
+function detectStaticHolds(bin, filePath, minSec = 3.0) {
+  return new Promise((resolve) => {
+    execFile(bin, ['-i', filePath, '-vf', `freezedetect=n=0.001:d=${minSec}`, '-f', 'null', '-'], { timeout: 30000 }, (_err, stdout, stderr) => {
+      const text = `${stdout || ''}\n${stderr || ''}`
+      const matches = [...text.matchAll(/freeze_duration:\s*([\d.]+)/g)].map((m) => Number(m[1]))
+      resolve(matches)
+    })
+  })
+}
+
+function detectSilenceGaps(bin, filePath, minSec = 0.7) {
+  return new Promise((resolve) => {
+    execFile(bin, ['-i', filePath, '-af', `silencedetect=noise=-45dB:d=${minSec}`, '-f', 'null', '-'], { timeout: 30000 }, (_err, stdout, stderr) => {
+      const text = `${stdout || ''}\n${stderr || ''}`
+      const matches = [...text.matchAll(/silence_duration:\s*([\d.]+)/g)].map((m) => Number(m[1]))
+      resolve(matches)
+    })
+  })
+}
+
+export async function visionReviewFrames(framePaths = [], storyboard = null) {
+  const apiKey = process.env.OPENAI_API_KEY || ''
+  if (!apiKey || !framePaths.length) {
+    return { available: false, reason: 'No vision model API key configured (offline mode)', fix: null }
+  }
+  try {
+    const imgs = []
+    for (const p of framePaths.slice(0, 4)) {
+      const b64 = (await readFile(p)).toString('base64')
+      imgs.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${b64}`, detail: 'low' } })
+    }
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        max_tokens: 250,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Inspect these video frames for clipped text, overlapping text, empty cards, or repeated layouts. Reply in JSON: {"ok": boolean, "issue": string, "sceneIndex": number, "suggestedOnScreenText": string}.' },
+            ...imgs,
+          ],
+        }],
+      }),
+    })
+    if (!res.ok) return { available: false, reason: `HTTP ${res.status}`, fix: null }
+    const data = await res.json()
+    const raw = data.choices?.[0]?.message?.content || '{}'
+    const m = raw.match(/\{[\s\S]*\}/)
+    const parsed = m ? JSON.parse(m[0]) : { ok: true }
+    return {
+      available: true,
+      ok: Boolean(parsed.ok),
+      issue: parsed.issue || '',
+      fix: !parsed.ok && Number.isInteger(parsed.sceneIndex) ? parsed : null,
+      storyboardScenes: storyboard?.scenes?.length || 0,
+    }
+  } catch (e) {
+    return { available: false, reason: e.message, fix: null }
+  }
 }
 
 export async function evaluateOutput(outDir) {
@@ -191,6 +257,82 @@ export async function evaluateOutput(outDir) {
           }
         }
         add('eval-frames', frames.length === 3 && validCount === 3 ? 'PASS' : 'FAIL', `Extracted ${frames.length}/3 inspection frames in eval/ (${sizes.map((s) => Math.round(s / 1024) + 'KB').join(', ')})`)
+      }
+
+      const freezes = await detectStaticHolds(bin, videoPath, 3.0)
+      add('video-static-hold', freezes.length === 0 ? 'PASS' : 'FAIL',
+        freezes.length ? `Detected ${freezes.length} static hold(s) > 3s (max ${Math.max(...freezes).toFixed(1)}s)` : 'No static holds > 3s')
+
+      if (hasAudioStream && (requestedVo || requestedMusic)) {
+        const silences = await detectSilenceGaps(bin, videoPath, 0.7)
+        add('audio-silence-gaps', silences.length === 0 ? 'PASS' : 'FAIL',
+          silences.length ? `Detected ${silences.length} silence gap(s) > 0.7s (max ${Math.max(...silences).toFixed(1)}s)` : 'No silence gaps > 0.7s')
+      }
+    }
+  }
+
+  // Storyboard & Phase 5 quality gates
+  let storyboard = null
+  const sbPath = join(outDir, 'storyboard.json')
+  if (existsSync(sbPath)) {
+    try { storyboard = JSON.parse(await readFile(sbPath, 'utf8')) } catch { /* handled below */ }
+  }
+  const gateScenes = storyboard?.scenes?.length ? storyboard.scenes : (project?.scenes || [])
+  if (gateScenes.length) {
+    const sbBlob = JSON.stringify(gateScenes)
+    const phMatch = sbBlob.match(PLACEHOLDER_RE)
+    add('storyboard-placeholder-text', phMatch ? 'FAIL' : 'PASS', phMatch ? `Placeholder text found: "${phMatch[0]}"` : 'No placeholder text')
+
+    if (storyboard?.scenes?.length) {
+      const missingEv = storyboard.scenes.filter((s) => {
+        const ev = s.evidence
+        if (ev && typeof ev === 'object') return !(EVIDENCE_KINDS.includes(ev.kind) && typeof ev.source === 'string' && ev.source.trim())
+        return !(typeof ev === 'string' && ev.trim())
+      })
+      add('storyboard-evidence', missingEv.length === 0 ? 'PASS' : 'FAIL',
+        missingEv.length ? `${missingEv.length} scene(s) missing evidence` : 'All scenes cite evidence')
+
+      const repeats = []
+      for (let i = 1; i < storyboard.scenes.length; i++) {
+        if (storyboard.scenes[i].shot && storyboard.scenes[i].shot === storyboard.scenes[i - 1].shot) {
+          repeats.push(`Scene ${i + 1} (${storyboard.scenes[i].shot})`)
+        }
+      }
+      add('storyboard-repeated-shots', repeats.length === 0 ? 'PASS' : 'FAIL',
+        repeats.length ? `Repeated consecutive shots: ${repeats.join(', ')}` : 'No repeated consecutive shots')
+    }
+
+    const overlongOnScreen = gateScenes.filter((s) => {
+      if (s.shot === 'terminal' || s.visualType === 'terminal') return false
+      const txt = String(s.onScreenText || s.headline || '').trim()
+      return txt.split(/\s+/).filter(Boolean).length > 16
+    })
+    add('text-clipping-check', overlongOnScreen.length === 0 ? 'PASS' : 'FAIL',
+      overlongOnScreen.length ? `${overlongOnScreen.length} scene(s) exceed safe on-screen word limit` : 'On-screen text within safe bounds')
+
+    const modeLower = String(project?.spec?.mode || storyboard?.mode || '').toLowerCase()
+    const hasApp = Boolean(project?.spec?.url || project?.spec?.pageUrl || project?.spec?.isDemo)
+    if (hasApp && ['launch', 'feature', 'hackathon', 'walkthrough', 'webpage'].includes(modeLower)) {
+      const productShots = new Set(['full-bleed-ui', 'zoom-to-element', 'cursor-follow', 'split', 'device-frame', 'terminal', 'page-hero', 'page-scroll', 'page-zoom', 'page-pan'])
+      const productDur = gateScenes.filter((s) => productShots.has(s.shot)).reduce((n, s) => n + (Number(s.duration) || 3), 0)
+      const totalDur = gateScenes.reduce((n, s) => n + (Number(s.duration) || 3), 0) || 1
+      const ratio = productDur / totalDur
+      add('product-footage-ratio', ratio >= 0.5 ? 'PASS' : 'FAIL',
+        `${Math.round(ratio * 100)}% product-focused scenes (minimum 50% required)`)
+    }
+
+    const transStyles = new Set(
+      gateScenes.map((s) => String(s.transition || '').trim()).filter((t) => t && t !== 'none')
+    )
+    add('visual-transition-cap', transStyles.size <= 2 ? 'PASS' : 'FAIL',
+      `${transStyles.size} transition style(s) used (max 2 allowed${transStyles.size ? `: ${[...transStyles].join(', ')}` : ''})`)
+
+    if (durationSec > 0 && modeLower) {
+      const tdef = getVideoType(modeLower)
+      if (tdef && tdef.minSec && tdef.maxSec) {
+        const inRange = durationSec >= tdef.minSec && durationSec <= tdef.maxSec
+        add('mode-duration-range', inRange ? 'PASS' : 'WARN',
+          `${durationSec.toFixed(1)}s for ${modeLower} mode (target ${tdef.minSec}-${tdef.maxSec}s)`)
       }
     }
   }

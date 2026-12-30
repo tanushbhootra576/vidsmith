@@ -11,12 +11,20 @@ All notable changes to Vidsmith are documented here. The format follows [Keep a 
 - New renderer styles: typography-aware titles and cards, ten backdrop treatments (`paper`, `stripes`, `dots`, `scanlines`, `blueprint`, `gradient-mesh`, `vignette`, `sunburst`, `blocks`, and existing solids/gradients), six caption treatments (`clean`, `minimal`, `boxed`, `neon`, `bold`, `off`), frame overlays (`cinema`, `brutal`, `print`, `terminal`, plus existing), and scene transitions (`halftone`, `flash`, `zoom-morph`, `wipe`, `pan-slide`, `shutter`, `iris`, `glitch`).
 - Seeded procedural music styles (`ambient`, `beat`, `lofi`, `pulse`, `cinematic`, `chiptune`, `uplift`) sharing key, progression, and timbre variation between the deterministic MP4 renderer and Web Audio preview.
 - CLI overrides `--theme`, `--frame`, `--background`/`--bg`, `--layout`, and `--captionStyle`/`--captions`; unresolved spec fields follow the chosen vibe and are recorded in `project.json`.
-- Unit tests for direction resolution, music style distinctness/seeding, and release sync including `direction.js`.
+- Webpage-first pipeline (`engine/page.js`, `cli.js page`): build a responsive landing page from an idea or capture an existing URL/HTML/repo, screenshot every section at the output aspect ratio (`page-shots/`), write `page.json`, and render a video narrated from the page's own copy. Supports `--url`, `--html`, `--page`, `--repo`, `--idea`, `--cmd`, `pageUrl`/`html` spec fields, and `mode: "webpage"`.
+- Full-bleed page-shot scenes in the renderer (`page-hero`, `page-scroll`, `page-zoom`, `page-pan`) with caption gradient, scroll/zoom/pan motion, matched page palette/fonts, and per-format section captures.
+- Typed storytelling templates and validators in `engine/types/` for `launch`, `feature`, `hackathon`, `walkthrough`, `tutorial`, `short`, and `webpage`, plus storyboard options/scoring, evidence-backed scenes, and a critique pass (`engine/critique.js`) with motion timing (`engine/motion.js`).
+- Wrapped two-line burned-in captions that auto-fit narrow vertical frames and preserve the active-word highlight.
+- CLI validation, brand/tagline extraction, per-type voice pacing, vision review retries, and hardened Playwright capture.
+- Unit tests for direction resolution, music style distinctness/seeding, webpage pipeline (theme contrast, landing HTML, storyboard, page-shot preservation), critique/motion, and release sync including `direction.js`, `page.js`, and `types/`.
 
 ### Fixed
 
 - Bold burned-in captions now measure word widths with the actual heavy font, fixing jammed words and highlight box alignment.
 - Edge TTS caption cues and `captions.srt` now keep the original scene text casing, acronyms, and punctuation via `realignCueText`.
+- Voiceover clips are trimmed of lead/tail silence and long TTS sentence pauses are tightened with VTT cue times remapped, so narration flows without dead air.
+- MP4 muxing no longer drops speech after the second internal pause (removed the destructive mid-clip `silenceremove` filter); audio timing now matches the rendered scene timings.
+- Page-mode transitions no longer flash a full-frame color block over page screenshots during `pan-slide`.
 
 ## [1.1.0] - 2026-12-29
 
