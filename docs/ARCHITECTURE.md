@@ -23,8 +23,11 @@ Vidsmith is a local-first, terminal-driven, self-improving video creation engine
   - `cache.js`: SHA-256 segment cache for synthesized voice clips and VTT cues.
   - `review.js`: Local click-to-edit review timeline with Range-safe video serving and background re-render API.
 - `skill/` & `.opencode/skills/`: `vidsmith-video` skill instructions and cross-platform installers (`install.ps1`, `install.sh`).
-- `src/`: React + TypeScript + Vite + Tailwind CSS v4 product/landing page (the only web surface). Self-hosted fonts live in `public/fonts/`.
-- `release/`: Packaged skill + engine archive source.
+- `site/`: React + TypeScript + Vite + Tailwind CSS v4 product/landing page (the only web surface). Self-hosted fonts and demo media live in `site/public/`.
+- `examples/`: Copy-ready specs, including `vidsmith-demo.json` for the README/landing-page demo and `product-launch.json` for a square launch promo.
+- `docs/`: This architecture guide and other long-form documentation. Root-level OSS files (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `LICENSE`) stay at the repository root.
+- `scripts/`: Repository maintenance scripts, including `sync-release.mjs` (`npm run sync`).
+- `release/`: Packaged skill + engine archive source, mirrored from `engine/` and `skill/`.
 
 ## Pipeline Data Flow
 
@@ -46,4 +49,4 @@ spec / CLI flags / --url / --html / page
 
 1. **Distinct outputs, no AI-slop defaults:** Every idea resolves a creative direction so looks, motion, music, and voice vary; explicit user choices for `theme`, `frame`, `background`, `layout`, `captionStyle`, `music`, or `voice` always win.
 2. **Zero external test/build side effects:** Unit tests in `engine/test/` must run offline without launching browsers or network calls.
-3. **Single source of truth:** Keep `engine/` and `release/vidsmith-skill-engine/engine/` synchronized.
+3. **Single source of truth:** Keep `engine/` and `release/vidsmith-skill-engine/engine/` synchronized, and keep the three copies of `SKILL.md` identical. Run `npm run sync` after editing engine or skill files.

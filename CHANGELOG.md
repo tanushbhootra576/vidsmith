@@ -35,6 +35,11 @@ All notable changes to Vidsmith are documented here. The format follows [Keep a 
 
 - Browser app view and its studio routes, tabs, and source modules. The website is now a single product/landing page; all video creation runs through the terminal CLI or agent skill.
 
+### Changed
+
+- Cleaned up the repository layout for open-source contributors: the product site now lives in `site/`, copy-ready specs live in `examples/`, architecture docs live in `docs/`, and maintenance scripts live in `scripts/` (including `npm run sync` for release mirrors). Root-level package, contribution, security, conduct, changelog, and license files stay at the repository root.
+- Rewrote the README with a structured quick start, usage recipes, CLI/spec reference, project map, self-improving design guide, and contributor workflow.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added

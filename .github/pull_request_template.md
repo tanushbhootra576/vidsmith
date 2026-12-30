@@ -11,9 +11,10 @@
 <!-- Paste the commands you ran and the relevant output. -->
 
 - [ ] `npm test`
-- [ ] `npx tsc -b`
+- [ ] `npm run typecheck`
 - [ ] `npm run lint`
 - [ ] `npm run build`
+- [ ] `npm run sync` (if `engine/` or `skill/` changed)
 
 ## Notes
 

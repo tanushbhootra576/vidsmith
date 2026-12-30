@@ -13,7 +13,7 @@ Portable copy of the Vidsmith terminal video pipeline and the `vidsmith-video` a
 
 ```bash
 node engine/cli.js create --yes --idea "5 terminal shortcuts that save hours" --format portrait --voice priya
-node engine/cli.js page --idea "Nimbus — analytics that ship themselves" --format 16:9
+node engine/cli.js page --idea "Nimbus - analytics that ship themselves" --format 16:9
 node engine/cli.js page --url http://localhost:5173 --format 9:16
 node engine/cli.js page --html public/index.html --vibe swiss-modern
 node engine/cli.js run video-spec.json --out vidsmith-output/my-video
@@ -34,7 +34,7 @@ Install the skill with the repo installers (`skill/install.ps1` on Windows or `s
 
 > "Use vidsmith-video: make a 45 second portrait launch video about 5 terminal shortcuts, Indian female voice, editorial light theme, for YouTube Shorts."
 
-See the repository root README and ARCHITECTURE.md for the full spec reference, modes, voices, and output bundle.
+See the repository root README, `docs/ARCHITECTURE.md`, and `examples/` for the full spec reference, modes, voices, and output bundle.
 
 ## License
 

@@ -1032,7 +1032,7 @@ export default function LandingPage() {
                 {[
                   { icon: Heart, title: 'Contribute', body: 'Read CONTRIBUTING.md, pick a good first issue, and open a focused PR.', link: `${GITHUB_URL}/blob/main/CONTRIBUTING.md`, cta: 'Contribution guide' },
                   { icon: ShieldCheck, title: 'Report a bug', body: 'Use the bug template with your OS, Node version, and the command you ran.', link: `${GITHUB_URL}/issues/new/choose`, cta: 'Issue templates' },
-                  { icon: Code, title: 'Read the source', body: 'Every engine module is plain ESM with a test file and no build step.', link: `${GITHUB_URL}/blob/main/ARCHITECTURE.md`, cta: 'Architecture guide' },
+                  { icon: Code, title: 'Read the source', body: 'Every engine module is plain ESM with a test file and no build step.', link: `${GITHUB_URL}/blob/main/docs/ARCHITECTURE.md`, cta: 'Architecture guide' },
                 ].map((c, i) => {
                   const Icon = c.icon
                   return (

@@ -19,9 +19,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            site/package-lock.json
+            engine/package-lock.json
 
-      - name: Install web dependencies
+      - name: Install site dependencies
         run: npm ci
+        working-directory: site
 
       - name: Install engine dependencies
         run: npm ci
@@ -31,12 +35,12 @@ jobs:
         run: npm test
 
       - name: Typecheck
-        run: npx tsc -b
+        run: npm run typecheck
 
       - name: Lint
         run: npm run lint
 
-      - name: Build product page
+      - name: Build product site
         run: npm run build
 
   engine-smoke:
@@ -48,6 +52,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: engine/package-lock.json
 
       - name: Install engine dependencies
         run: npm ci
