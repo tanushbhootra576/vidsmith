@@ -14,7 +14,7 @@ Script · Neural voiceover · Live app capture · Word-synced captions · `-14 L
 [![GitHub stars](https://img.shields.io/github/stars/tanushbhootra576/vidsmith?style=flat&logo=github)](https://github.com/tanushbhootra576/vidsmith/stargazers)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-ff5a2a.svg)](CONTRIBUTING.md)
 
-[Watch the demo](public/demo/vidsmith-demo.mp4) · [Quick start](#quick-start) · [Web Studio](#web-studio) · [CLI reference](#cli-reference) · [Agent skill](#use-with-your-coding-agent) · [Contributing](CONTRIBUTING.md)
+[Watch the demo](public/demo/vidsmith-demo.mp4) · [Quick start](#quick-start) · [Self-improving design](#self-improving-design) · [CLI reference](#cli-reference) · [Agent skill](#use-with-your-coding-agent) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -41,8 +41,9 @@ Making a demo video for a project usually means recording 14 takes, hand-timing 
 | Paste scripts into a TTS website, slice clips by hand | **Neural voiceover** with accent + voice presets and **SHA-256 clip caching** |
 | Hand-time subtitles in an editor | **Word-synced captions** burned into the frame, plus `captions.srt` |
 | Re-edit three times for YouTube, Reels, and square posts | **`--all-formats`** renders `16:9`, `9:16`, and `1:1` from one spec, reusing cached voice clips |
-| Notice a bad line after export | **`review`** opens a local click-to-edit studio that re-renders in the background |
+| Notice a bad line after export | **`review`** opens a local click-to-edit timeline that re-renders in the background |
 | Guess whether audio or pacing is broken | **`eval`** audits streams, resolution, loudness (`-14 LUFS`), pacing, and continuity into `eval.json` |
+| Repeat the same look or repeat the same mistake | **`critique` + `refine` + `learn`** score every render, auto-fix scenes, re-render, and log winning design genes in a persistent ledger |
 
 No required API keys. No cloud upload. Everything runs locally on your machine.
 
@@ -59,7 +60,7 @@ No required API keys. No cloud upload. Everything runs locally on your machine.
 - **Six storytelling modes** — `launch`, `feature`, `hackathon`, `walkthrough`, `tutorial`, and `webpage`, each with its own scene structure and pacing.
 - **Ten voices across Indian, US, and UK English** — male and female neural voices, with offline fallbacks.
 - **Audio that is ready to publish** — seven seeded procedural music styles or a custom music bed, mixed with voiceover and normalized to `-14 LUFS` / `-1 dBTP`.
-- **Web Studio included** — plan scripts, preview visuals, pick voices, and export a CLI-ready spec in the browser.
+- **Self-improving design** — every render changes its framing, card style, backdrop, alignment, captions, transition, and motion through seeded design genes; eval + critique auto-fix weak scenes and record outcomes in a learning ledger so future runs pick stronger, non-repeating variants.
 - **Agent skill included** — install `vidsmith-video` so your coding agent can plan and render videos for you.
 - **Zero-config extras** — SRT captions, posting pack, HTML player, embed snippet, thumbnails, and a `-14 LUFS` loudness report.
 
@@ -153,8 +154,11 @@ npm run video -- create --yes \
 ### 6. Review, refine, and verify
 
 ```bash
-npm run video -- review vidsmith-output/tutorial   # local click-to-edit studio + background re-render
+npm run video -- review vidsmith-output/tutorial   # local click-to-edit timeline + background re-render
 npm run video -- eval vidsmith-output/tutorial     # streams, loudness, pace, continuity report
+npm run video -- critique vidsmith-output/tutorial # strict editor review + auto-fix + re-render
+npm run video -- refine vidsmith-output/tutorial --rounds 2  # iterate fixes until clean or capped
+npm run video -- learn                             # inspect the persistent learning ledger
 npm run video -- pitch --idea "Your product"       # three story modes + the full vibe library
 npm run video -- voices                            # every voice ID and neural mapping
 ```
@@ -176,6 +180,7 @@ Every run writes a self-contained, inspectable bundle to `--out`:
 | `POSTING.md` | Post caption, hashtags, and chapter list |
 | `player.html`, `embed.html` | Ready-to-open local player and embed snippet |
 | `eval.json`, `eval/frame-*.png` | Automated QA verdict plus extracted inspection frames |
+| `critique.json`, `critique-frames*/` | Editor review dimensions, timestamped problems, applied fixes, and refine rounds |
 | `page/index.html`, `page.json`, `page-shots/` | Webpage-first runs: the generated/captured page, extracted page metadata, and per-section screenshots |
 
 ---
@@ -194,7 +199,10 @@ flowchart TD
     E --> F
     F --> G[edit.js<br/>FFmpeg encode + -14 LUFS master]
     G --> H[eval.js<br/>streams, loudness, pace, continuity]
-    H --> I[review.js<br/>local click-to-edit studio]
+    H --> I[critique.js<br/>strict editor review + auto-fixes]
+    I -->|weak scenes| F
+    H --> J[learn.js<br/>outcome ledger: direction + design genes]
+    J -.->|next run picks stronger, non-repeating variant| A
 ```
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) for the module-by-module breakdown.
@@ -235,7 +243,7 @@ npm run video -- create --yes --idea "your idea" --vibe brutal-poster
 npm run video -- create --yes --idea "your idea" --vibe random --seed 7
 ```
 
-Different ideas hash to different directions automatically, so a launch for one project does not look or sound like another. The same idea, vibe, and seed always reproduce the same result. `--vibe <id>` forces a direction; individual `--theme`, `--frame`, `--bg`, `--layout`, `--captionStyle`, `--music`, `--bpm`, or voice flags override only those fields.
+Different ideas hash to different directions automatically, so a launch for one project does not look or sound like another. Within each direction, design genes vary the landscape stage grammar (`full-bleed-editorial`, `bento-tiles`, `cinema-stage`, `cli-workbench`), card style, backdrop, title alignment/decoration, caption treatment, transition, motion pace, and tempo — so even a repeated idea gets a fresh, coherent composition instead of a clone. Without a ledger (or with `--no-learn`), the same idea, vibe, and seed reproduce the same result; with learning enabled, repeated runs steer toward stronger or fresher variants. `--vibe <id>` forces a direction; individual `--theme`, `--frame`, `--bg`, `--layout`, `--captionStyle`, `--music`, `--bpm`, or voice flags override only those fields.
 
 | Vibe | Theme | Frame | Background | Captions | Music (BPM) | Voice |
 |---|---|---|---|---|---|---|
@@ -279,6 +287,9 @@ node engine/cli.js demo    --repo <github-url> | --url <app-url> [--cmd "..."] [
 node engine/cli.js run     spec.json [--vibe auto|<id>|random] [--out DIR] [--all-formats]
 node engine/cli.js review  <output-dir>
 node engine/cli.js eval    <output-dir>
+node engine/cli.js critique <output-dir> [--no-rerender]
+node engine/cli.js refine  <output-dir> [--rounds 2] [--no-rerender]
+node engine/cli.js learn   [--json] [--reset] [--path FILE]
 node engine/cli.js pitch   --idea "..."
 node engine/cli.js voices
 ```
@@ -309,6 +320,9 @@ node engine/cli.js voices
 | `--displayUrl` | text | Address bar text for browser framing |
 | `--deterministic` / `--no-deterministic` | flag | Frame-stepped renderer (default on when FFmpeg exists) |
 | `--mp4` / `--no-mp4` | flag | Force or disable MP4 export |
+| `--refine` / `--no-refine` | number, flag | Critique + auto-fix + re-render rounds after the first render (default 1, `--refine 2` for deeper iteration) |
+| `--learn` / `--no-learn` | flag | Enable/disable reading and updating the learning ledger (default on) |
+| `--ledger` | path | Override the learning ledger path (or `VIDSMITH_LEDGER_PATH`) |
 
 <details>
 <summary><strong>Example spec.json</strong></summary>
@@ -374,31 +388,22 @@ node engine/cli.js voices
 
 Run it with `npm run video -- run spec.json --out vidsmith-output/acme`.
 
-Any visual or audio field you leave out (`theme`, `frame`, `background`, `layout`, `captionStyle`, `music`, `bpm`, `voice`) follows the resolved `vibe`; the fields above show explicit overrides. `project.json` stores the resolved values.
+Any visual or audio field you leave out (`theme`, `frame`, `background`, `layout`, `captionStyle`, `music`, `bpm`, `voice`) follows the resolved `vibe` plus the chosen design genes; the fields above show explicit overrides. `project.json` stores the resolved values, the design variant, and its genes.
 
 </details>
 
 ---
 
-## Web Studio
+## Self-improving design
 
-Vidsmith also ships a browser studio for planning, previewing, and exporting a CLI-ready spec without installing the engine:
+Every run follows a closed loop: resolve direction → choose design genes → script/storyboard → voice/capture → render → eval → critique → auto-fix/refine → record outcome.
 
-```bash
-npm install
-npm run dev
-# http://localhost:5173            landing page
-# http://localhost:5173/?studio=1  open the studio directly
-```
+- **Design genes** (`engine/genes.js`): each direction exposes coherent variant pools for stage grammar, card style, decoration, title alignment, backdrop, caption style, transition, layout, motion pace, and tempo. A variant is deterministic per idea/seed when the ledger is not steering selection; each render records its `variant` and `genes` in `project.json`.
+- **Critique + refine** (`engine/critique.js`): `reviewAsStrictEditor` audits hook timing, readability, repeated shots, product proof, transitions, static holds, pacing, and em-dash copy; `critiqueOutput` applies timestamped fixes, re-renders, and can iterate multiple rounds (`--refine N`, default 1 round in-run and stops early when clean). The same loop is available as `npm run video -- refine <output-dir> --rounds 2` (default 2 rounds).
+- **Learning ledger** (`engine/learn.js`): every finished run is scored from eval checks + critique results and recorded with its direction, variant, mode, format, and failure signatures. `resolveDirection('auto')` and gene selection use those stats (Bayesian average + exploration bonus + failure penalty) to favor stronger directions/variants and avoid repeating a variant or a failing combination for the same idea. Ledger writes are best-effort and never fail a render.
+- **Location**: `~/.vidsmith/learning.json` by default. Override with `--ledger FILE`, `VIDSMITH_LEDGER_PATH=FILE`, or disable with `--no-learn` / `VIDSMITH_LEDGER_PATH=off`. Inspect with `npm run video -- learn` (add `--json` or `--reset`).
 
-The studio has four tabs:
-
-- **Create** — idea brief, script generation, hook selection, and scene editing
-- **Preview** — live canvas preview with voices, caption styles, and visual themes
-- **Agent** — install the skill and hand the brief to your coding agent
-- **Settings** — optional AI provider keys and defaults, stored only in `localStorage`
-
-The studio is local-only: scripts and keys never leave your browser, and AI calls go directly to the provider you configure. Build a production bundle with `npm run build`.
+Explicit user choices (`--vibe <id>`, `--theme`, `--frame`, `--bg`, `--layout`, `--captionStyle`, `--music`, `--bpm`, `--voice`, `--seed`, or storyboard files) always win over genes and learning.
 
 ---
 
@@ -425,10 +430,10 @@ Then ask:
 ## Development
 
 ```bash
-npm test          # engine unit + sync tests (24 tests)
-npx tsc -b        # typecheck the web studio
+npm test          # engine unit + sync tests
+npx tsc -b        # typecheck the product page
 npm run lint      # oxlint
-npm run build     # production build of the web studio
+npm run build     # production build of the product page
 ```
 
 The source of truth for the engine lives in `engine/`. `release/vidsmith-skill-engine/` is the distributable copy and is kept byte-identical for source files by a test. Skill text in `skill/vidsmith-video/SKILL.md` is mirrored to `.opencode/skills/vidsmith-video/` and the release bundle.

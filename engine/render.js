@@ -91,6 +91,7 @@ const DEFAULT_DESIGN = {
   cardStyle: 'rounded',
   decoration: 'rule',
   transition: 'halftone',
+  motionPace: 'steady',
   seed: 0,
 }
 
@@ -171,10 +172,31 @@ function emojiFor(v){var s=String(v||'');var R=[[/money|rich|earn|business|start
 function est(text){var w=String(text||'').trim().split(/\\s+/).filter(Boolean).length;return Math.max(1.2,(w/150)*60/Math.max(0.5,CFG.rate));}
 function chunks(text,size){size=size||4;var ws=String(text||'').trim().split(/\\s+/).filter(Boolean);if(!ws.length)return [text];var weak={a:1,an:1,the:1,on:1,in:1,at:1,to:1,of:1,'for':1,by:1,or:1,and:1,'with':1};var out=[];var i=0;while(i<ws.length){var end=Math.min(ws.length,i+size);for(var k=i+1;k<end;k++){if(/[,;:.!?]$/.test(ws[k-1])){end=k;break;}}while(end<ws.length&&weak[ws[end-1].toLowerCase().replace(/[^a-z]/g,'')]){end++;}out.push(ws.slice(i,end).join(' '));i=end;}if(out.length>1){var lastLen=out[out.length-1].split(/\\s+/).length;if(lastLen<=2&&ws.length>=4){out[out.length-2]+=' '+out[out.length-1];out.pop();}}return out;}
 function wrap(ctx,text,maxW){var words=String(text).split(/\\s+/).filter(Boolean);var lines=[];var line='';for(var i=0;i<words.length;i++){var t=line?line+' '+words[i]:words[i];if(ctx.measureText(t).width>maxW&&line){lines.push(line);line=words[i];}else line=t;}if(line)lines.push(line);return lines;}
+function fitLines(ctx,text,maxW,opts){
+  opts=opts||{};
+  var size=Math.max(10,Math.round(opts.size||48));
+  var minSize=Math.max(10,Math.round(opts.minSize||16));
+  var maxLines=Math.max(1,opts.maxLines||4);
+  var lineHeight=opts.lineHeight||1.18;
+  var weight=opts.weight||700;
+  var kind=opts.kind||'display';
+  var lines=[];
+  for(var attempt=0;attempt<28;attempt++){
+    ctx.font=fontStr(size,weight,kind);
+    lines=wrap(ctx,text,maxW);
+    var widest=0;
+    for(var i=0;i<lines.length;i++)widest=Math.max(widest,ctx.measureText(lines[i]).width);
+    var fitsH=!opts.maxH||lines.length*size*lineHeight<=opts.maxH;
+    if((lines.length<=maxLines&&widest<=maxW+0.5&&fitsH)||size<=minSize)break;
+    size=Math.max(minSize,Math.floor(size*0.92));
+  }
+  return {size:size,lines:lines};
+}
 function rrPath(ctx,x,y,w,h,r){if(r<=0){ctx.rect(x,y,w,h);return;}ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
 function rr(ctx,x,y,w,h,r){ctx.beginPath();rrPath(ctx,x,y,w,h,r);}
 ${motionSystemInlineScript()}
 var D = CFG.design || {};
+function pace(t){ var k = D.motionPace === 'calm' ? 0.78 : (D.motionPace === 'snappy' ? 1.28 : 1); return Math.max(0, Math.min(1, t * k)); }
 function fam(kind){ return kind === 'mono' ? (D.monoFont || '"Consolas", "Courier New", monospace') : kind === 'body' ? (D.bodyFont || '"Segoe UI", system-ui, sans-serif') : (D.displayFont || '"Segoe UI", system-ui, sans-serif'); }
 function fontStr(size, weight, kind){ return (weight || 700) + ' ' + Math.max(8, Math.round(size)) + 'px ' + fam(kind); }
 function upperCopy(s){ return D.uppercase ? String(s || '').toUpperCase() : String(s || ''); }
@@ -823,7 +845,7 @@ function drawTitleDecoration(kind, padX, y, fullW, center, theme, titleSize){
 }
 
 function drawTitleCard(active, isOutro, local, theme, isLand){
-  var anim = easeOut(Math.min(1, local * 2.4));
+  var anim = easeOut(pace(local * 2.4));
   var drift = 1 + 0.045 * Math.min(1, local / 5);
   ctx.save();
   ctx.globalAlpha = anim;
@@ -845,14 +867,27 @@ function drawTitleCard(active, isOutro, local, theme, isLand){
 
   var mainCopy = upperCopy(isOutro ? active.text : (active.onScreenText || active.headline || CFG.idea || active.text));
   setTracking();
-  ctx.font = fontStr(titleSize, D.displayWeight || 700, 'display');
-  var titleLines = wrap(ctx, mainCopy, maxW).slice(0, 3);
+  var titleFit = fitLines(ctx, mainCopy, maxW, {
+    size: titleSize, minSize: Math.max(18, Math.round(titleSize * 0.42)), maxLines: 4,
+    maxH: CFG.H * 0.56, weight: D.displayWeight || 700, kind: 'display', lineHeight: 1.18,
+  });
+  titleSize = titleFit.size;
+  var titleLines = titleFit.lines;
 
-  ctx.font = fontStr(bodySize, D.bodyWeight || 500, 'body');
+  resetTracking();
   var subCopy = !isOutro ? active.text : (CFG.appUrl || '');
-  var subLines = subCopy ? wrap(ctx, subCopy, maxW * 0.88).slice(0, 2) : [];
+  var subSize = bodySize;
+  var subLines = [];
+  if (subCopy) {
+    var subFit = fitLines(ctx, subCopy, maxW * 0.88, {
+      size: bodySize, minSize: 14, maxLines: 3, maxH: CFG.H * 0.2,
+      weight: D.bodyWeight || 500, kind: 'body', lineHeight: 1.4,
+    });
+    subSize = subFit.size;
+    subLines = subFit.lines;
+  }
 
-  var lineLead = Math.round(bodySize * 1.4);
+  var lineLead = Math.round(subSize * 1.4);
   var totalTextH = titleLines.length * titleSize * 1.18 + (subLines.length ? 32 * scale + subLines.length * lineLead : 0);
   var startY = (CFG.H - totalTextH) / 2 + titleSize * 0.38;
 
@@ -885,7 +920,7 @@ function drawTitleCard(active, isOutro, local, theme, isLand){
 
   if (subLines.length) {
     ctx.fillStyle = mutedColor;
-    ctx.font = fontStr(bodySize, D.bodyWeight || 500, 'body');
+    ctx.font = fontStr(subSize, D.bodyWeight || 500, 'body');
     var hy = ty + 14;
     for (var h=0; h<subLines.length; h++){
       ctx.fillText(subLines[h], anchorX, hy);
@@ -1061,7 +1096,7 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h, opts){
       var totalH = nh * nodes.length + vgap * (nodes.length - 1);
       var y0 = y + (h - totalH) / 2;
       for (var vni = 0; vni < nodes.length; vni++) {
-        var vAppear = easeOut(Math.min(1, Math.max(0, (local - vni * 0.25) * 2.6)));
+        var vAppear = easeOut(pace((local - vni * 0.25) * 2.6));
         if (vAppear <= 0.02) continue;
         var ny = y0 + vni * (nh + vgap);
         var nx = x + vpad;
@@ -1093,7 +1128,7 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h, opts){
       var nhH = Math.min(92, h - 84);
       var nyH = y + (h - nhH) / 2;
       for (var ni = 0; ni < nodes.length; ni++) {
-        var appear = easeOut(Math.min(1, Math.max(0, (local - ni * 0.25) * 2.6)));
+        var appear = easeOut(pace((local - ni * 0.25) * 2.6));
         if (appear <= 0.02) continue;
         var nxH = x + pad + ni * (nwH + gap);
         var hHot = ni === pulseIdx || ni === nodes.length - 1;
@@ -1305,15 +1340,13 @@ function drawRichVisualCard(active, local, dur, theme, x, y, w, h, opts){
     mCtx.textAlign = 'center';
     mCtx.textBaseline = 'middle';
     try { mCtx.letterSpacing = D.displayTracking || '0px'; } catch(e) {}
-    var mSize = Math.round(Math.min(w * 0.13, h * 0.26, 114));
-    mCtx.font = fontStr(mSize, D.displayWeight || 900, 'display');
-    var mLines = wrap(mCtx, maskLabel, w * 0.80);
-    while ((mLines.length > 4 || mLines.length * mSize * 1.15 > h * 0.80) && mSize > 22) {
-      mSize -= 4;
-      mCtx.font = fontStr(mSize, D.displayWeight || 900, 'display');
-      mLines = wrap(mCtx, maskLabel, w * 0.80);
-    }
-    mLines = mLines.slice(0, 4);
+    var mFit = fitLines(mCtx, maskLabel, w * 0.80, {
+      size: Math.round(Math.min(w * 0.13, h * 0.26, 114)),
+      minSize: 14, maxLines: 4, maxH: h * 0.80,
+      weight: D.displayWeight || 900, kind: 'display', lineHeight: 1.12,
+    });
+    var mSize = mFit.size;
+    var mLines = mFit.lines;
     var mStartY = mCanvas.height / 2 - ((mLines.length - 1) * mSize * 0.56);
     for (var ml = 0; ml < mLines.length; ml++) {
       mCtx.fillStyle = '#000000';
@@ -1485,7 +1518,7 @@ function drawSplitScene(active, idx, local, dur, elapsed, theme, isLand){
   }
 
   var videoOnLeft = active.side ? (active.side === 'left') : (idx % 2 === 1);
-  var enter = easeOut(Math.min(1, local * 2.4));
+  var enter = easeOut(pace(local * 2.4));
   var slidePx = (1 - enter) * 44;
 
   var marginX = CFG.W * 0.05;
@@ -1937,7 +1970,7 @@ function drawAt(elapsed){
   var isLand = CFG.W > CFG.H;
   if (active.visualType) {
     drawBackdrop(theme);
-    var enterP = easeOut(Math.min(1, local / 0.36));
+    var enterP = easeOut(pace(local / 0.36));
     var liftY = (1 - enterP) * 16;
     var grammar = String(active.stageGrammar || (D && D.stageGrammar) || 'full-bleed-editorial').toLowerCase();
     var cLayout = String(active.cardLayout || (isLand && active.headline && activeIdx % 2 === 1 ? 'split-left' : 'center')).toLowerCase();
@@ -2077,15 +2110,21 @@ function drawAt(elapsed){
         ctx.font = fontStr(Math.round(CFG.H * 0.022), 700, 'mono');
         ctx.fillText(String(active.step || active.eyebrow || active.role || 'FEATURE').toUpperCase(), copyX, CFG.H * 0.22 + liftY);
         ctx.fillStyle = theme.fg;
-        ctx.font = fontStr(Math.max(48, Math.round(CFG.H * 0.067)), D.displayWeight || 800, 'display');
-        var hLines = wrap(ctx, String(active.headline), copyW).slice(0, 3);
+        var splitHeadSize = Math.max(48, Math.round(CFG.H * 0.067));
+        var splitHeadFit = fitLines(ctx, String(active.headline), copyW, {
+          size: splitHeadSize, minSize: 24, maxLines: 3, maxH: CFG.H * 0.29,
+          weight: D.displayWeight || 800, kind: 'display', lineHeight: 1.16,
+        });
+        splitHeadSize = splitHeadFit.size;
+        ctx.font = fontStr(splitHeadSize, D.displayWeight || 800, 'display');
+        var hLines = splitHeadFit.lines;
         for (var hl = 0; hl < hLines.length; hl++) {
-          ctx.fillText(hLines[hl], copyX, CFG.H * 0.295 + hl * CFG.H * 0.075 + liftY);
+          ctx.fillText(hLines[hl], copyX, CFG.H * 0.295 + hl * splitHeadSize * 1.16 + liftY);
         }
         var sBullets = Array.isArray(active.bullets) ? active.bullets.slice(0, 3) : [];
         ctx.font = fontStr(Math.max(20, Math.round(CFG.H * 0.03)), 500, 'body');
         for (var sb = 0; sb < sBullets.length; sb++) {
-          var bApp = easeOut(Math.min(1, Math.max(0, (local - 0.25 - sb * 0.22) * 3)));
+          var bApp = easeOut(pace((local - 0.25 - sb * 0.22) * 3));
           ctx.save();
           ctx.globalAlpha = enterP * bApp;
           ctx.fillStyle = accent;
@@ -2106,8 +2145,13 @@ function drawAt(elapsed){
           ctx.font = fontStr(Math.max(14, Math.round(CFG.H * 0.02)), 700, 'mono');
           ctx.fillText(String(active.step || active.eyebrow || active.role || '').toUpperCase(), CFG.W / 2, topY - 48);
           ctx.fillStyle = theme.fg;
-          ctx.font = fontStr(Math.max(36, Math.round(isLand ? CFG.H * 0.067 : CFG.W * 0.055)), D.displayWeight || 800, 'display');
-          ctx.fillText(String(active.headline).slice(0, 48), CFG.W / 2, topY - 12);
+          var headerSize = Math.max(36, Math.round(isLand ? CFG.H * 0.067 : CFG.W * 0.055));
+          var headerFit = fitLines(ctx, String(active.headline), CFG.W * 0.88, {
+            size: headerSize, minSize: 14, maxLines: 1, maxH: headerSize * 1.3,
+            weight: D.displayWeight || 800, kind: 'display', lineHeight: 1.16,
+          });
+          ctx.font = fontStr(headerFit.size, D.displayWeight || 800, 'display');
+          ctx.fillText(headerFit.lines.join(' '), CFG.W / 2, topY - 12);
         } else if (active.step || active.eyebrow || active.role) {
           ctx.textAlign = 'center';
           ctx.fillStyle = accent;
@@ -2152,9 +2196,13 @@ function drawAt(elapsed){
   var displaySize = Math.round(isLand ? CFG.H * 0.068 : CFG.W * 0.056);
   ctx.fillStyle = fg;
   setTracking();
-  ctx.font = fontStr(displaySize, D.displayWeight || 700, 'display');
   ctx.textAlign = centerText ? 'center' : 'left';
-  var lines = wrap(ctx, upperCopy(active.text), maxW).slice(0, 5);
+  var fallbackFit = fitLines(ctx, upperCopy(active.text), maxW, {
+    size: displaySize, minSize: Math.max(18, Math.round(displaySize * 0.42)), maxLines: 5,
+    maxH: CFG.H * 0.62, weight: D.displayWeight || 700, kind: 'display', lineHeight: 1.24,
+  });
+  displaySize = fallbackFit.size;
+  var lines = fallbackFit.lines;
   resetTracking();
   var lh = displaySize * 1.24;
   var y = CFG.emojis ? CFG.H * 0.42 : (CFG.H - lines.length * lh) / 2 + displaySize * 0.3;

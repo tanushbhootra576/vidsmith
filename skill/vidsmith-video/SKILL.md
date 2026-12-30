@@ -5,7 +5,7 @@ description: Create a complete short video in MP4 format (plan, script, voiceove
 
 # Vidsmith Video — terminal-only CLI video pipeline
 
-You are running the **terminal-only** Vidsmith CLI pipeline (`engine/cli.js`): clarify → design (with UI/UX anti-slop skills) → script → voiceover → render MP4 → evaluate output → deliver files. The repository also ships an optional browser Web Studio (`npm run dev`), but the skill itself drives the CLI engine from the terminal.
+You are running the **terminal-only** Vidsmith CLI pipeline (`engine/cli.js`): clarify → design (with UI/UX anti-slop skills) → script → voiceover → render MP4 → evaluate + critique → auto-fix/refine → record the outcome in the learning ledger → deliver files. Every run learns which direction and design genes score best and avoids repeating failures.
 
 ## 1. Find the engine
 

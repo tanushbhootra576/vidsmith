@@ -1,5 +1,6 @@
 // Vidsmith creative directions — each one is a complete visual + audio identity:
 // palette, typography, card/frame language, backdrop, captions, motion, music, and voice.
+import { ideaMemory, rankArms, recentUseDistances } from './learn.js'
 
 export function hashString(str) {
   let h = 2166136261
@@ -275,7 +276,9 @@ export function directionById(id) {
 
 /**
  * Resolve a creative direction. Explicit ids win; "random" and an explicit seed
- * pick by hash; "auto"/missing is deterministic per idea (or seed when given).
+ * pick by hash; "auto"/missing is deterministic per idea (or seed when given),
+ * and when a learning ledger is supplied it ranks directions by past outcomes
+ * while avoiding an immediate repeat for the same idea.
  */
 export function resolveDirection(input, opts = {}) {
   const raw = normalizeId(input || 'auto')
@@ -291,13 +294,28 @@ export function resolveDirection(input, opts = {}) {
     }
   }
 
-  let idx
+  let picked = null
   if (raw === 'random') {
-    idx = hasSeed ? hashString(seedBase) % DIRECTIONS.length : Math.floor(Math.random() * DIRECTIONS.length)
+    const idx = hasSeed ? hashString(seedBase) % DIRECTIONS.length : Math.floor(Math.random() * DIRECTIONS.length)
+    picked = DIRECTIONS[idx]
+  } else if (opts.ledger) {
+    const ranked = rankArms(DIRECTIONS.map((d) => d.id), { ledger: opts.ledger, mode: opts.mode || '', idea, seed: seedBase, kind: 'direction' })
+    const memory = ideaMemory(opts.ledger, idea)
+    const recencyWeights = [0.08, 0.05, 0.03, 0.015]
+    const scored = ranked.map((row) => {
+      const hits = recentUseDistances(opts.ledger, (r) => r?.vibe === row.id, recencyWeights.length)
+      const recency = hits.length ? (recencyWeights[hits[0] - 1] || 0) : 0
+      return {
+        ...row,
+        pickScore: row.score - recency - (memory && memory.lastVibe === row.id ? 0.25 : 0),
+      }
+    })
+    scored.sort((a, b) => b.pickScore - a.pickScore || a.id.localeCompare(b.id))
+    picked = DIRECTIONS.find((d) => d.id === scored[0]?.id) || DIRECTIONS[0]
   } else {
-    idx = hashString(`${raw}|${idea}|${seedBase}`) % DIRECTIONS.length
+    const idx = hashString(`${raw}|${idea}|${seedBase}`) % DIRECTIONS.length
+    picked = DIRECTIONS[idx]
   }
-  const picked = DIRECTIONS[idx]
   const seed = hasSeed ? hashString(seedBase) : hashString(`${idea}|${picked.id}`)
   return { ...picked, seed }
 }

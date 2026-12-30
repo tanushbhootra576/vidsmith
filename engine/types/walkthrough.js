@@ -94,13 +94,13 @@ export function buildWalkthroughScenes(brief, { cta = '' } = {}) {
     },
     {
       role: 'Point',
-      step: '07 · Review Studio',
+      step: '07 · Review Timeline',
       eyebrow: '07 · REVIEW',
-      goal: 'Chapter 7: fine-tune scenes in the interactive review studio',
+      goal: 'Chapter 7: fine-tune scenes in the interactive review timeline',
       shot: 'split',
       visualType: 'kinetic-headline',
-      text: `In the review studio, you can reorder cards, swap shot types, or replace a single clip and regenerate only that scene.`,
-      visual: 'step 6 review studio',
+      text: `In the review timeline, you can reorder cards, swap shot types, or replace a single clip and regenerate only that scene.`,
+      visual: 'step 6 review timeline',
       duration: 12,
     },
     {

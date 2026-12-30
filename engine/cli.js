@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Vidsmith CLI engine.
-//   node cli.js create                         → interactive: asks clarifications, then renders
-//   node cli.js create --idea "..." --format portrait --voice zara --yes
-//   node cli.js run spec.json [--out DIR]
-//   node cli.js voices
+// node cli.js create                         → interactive: asks clarifications, then renders
+// node cli.js create --idea "..." --format portrait --voice zara --yes
+// node cli.js run spec.json [--out DIR]
+// node cli.js critique|refine|eval|review <output-dir>
+// node cli.js learn [--json] [--reset] [--path FILE]
+// node cli.js voices
 import { createInterface } from 'node:readline/promises'
 import { execFile } from 'node:child_process'
 import { stdin as input, stdout as output } from 'node:process'
@@ -19,6 +21,8 @@ import {
 import { captureApp, captureTerminalCommands } from './capture.js'
 import { critiqueOutput } from './critique.js'
 import { DIRECTIONS, resolveDirection } from './direction.js'
+import { resolveVariant, selectDesignVariant } from './genes.js'
+import { defaultLedgerPath, emptyLedger, loadLedger, recordOutcomeToFile, saveLedger, summarizeLedger } from './learn.js'
 import { getVideoType, validateTypeInputs } from './types/index.js'
 import { buildPageStoryboard, prepareWebpage } from './page.js'
 import { MUSIC_STYLES, editVideo, hasFfmpeg } from './edit.js'
@@ -44,7 +48,7 @@ const pick = async (q, options, defIndex = 0) => {
   return hit || options[defIndex]
 }
 
-const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4', 'mp4', 'all-formats', 'snap-beat', 'deterministic', 'install', 'storyboard-only'])
+const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4', 'mp4', 'all-formats', 'snap-beat', 'deterministic', 'install', 'storyboard-only', 'no-refine', 'no-learn', 'learn', 'no-record', 'json', 'reset', 'no-rerender'])
 
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -93,6 +97,15 @@ function applyRenderFlags(spec, flags) {
   if (flags.cwd !== undefined) spec.cwd = flags.cwd
   if (flags.storyboard !== undefined) spec.storyboardPath = flags.storyboard
   if (flags['storyboard-only'] !== undefined) spec.storyboardOnly = flagTrue(flags, 'storyboard-only')
+  if (flags.refine !== undefined) {
+    const raw = String(flags.refine)
+    const parsed = raw === 'true' ? 1 : Number(raw)
+    spec.refine = raw === 'false' ? 0 : Math.max(0, Math.min(5, Number.isFinite(parsed) ? parsed : 1))
+  }
+  if (flags['no-refine'] !== undefined && flagTrue(flags, 'no-refine')) spec.refine = 0
+  if (flags['no-learn'] !== undefined && flagTrue(flags, 'no-learn')) spec.learn = false
+  if (flags.learn !== undefined) spec.learn = !flagFalse(flags, 'learn')
+  if (flags.ledger !== undefined) spec.ledgerPath = flags.ledger
   if (flags.pick !== undefined) spec.pick = Number(flags.pick)
   if (flags.yes !== undefined) spec.yes = flagTrue(flags, 'yes')
   return spec
@@ -254,7 +267,13 @@ async function buildOutputs(spec, outDir) {
   if (!typeCheck.ok) {
     throw new Error(`Missing required material for "${mode}" video:\n  - ${typeCheck.missing.join('\n  - ')}`)
   }
-  const dir = resolveDirection(spec.vibe || spec.direction || 'auto', { idea: spec.idea || '', seed: spec.seed })
+  const directionIdea = String(spec.idea || spec.pageUrl || spec.html || spec.url || (typeof spec.page === 'string' ? spec.page : '') || pageInfo?.brandName || pageInfo?.title || '').trim()
+  const learnEnabled = spec.learn !== false && !spec._noLearn
+  const ledgerPath = learnEnabled ? (spec.ledgerPath || defaultLedgerPath()) : null
+  const ledger = ledgerPath ? await loadLedger(ledgerPath) : null
+  const dir = resolveDirection(spec.vibe || spec.direction || 'auto', { idea: directionIdea, seed: spec.seed, mode, ledger })
+  const geneSel = resolveVariant(dir, { variant: spec.variant, genes: spec.genes }) || selectDesignVariant(dir, { idea: directionIdea, seed: spec.seed, mode, ledger })
+  const genes = geneSel.genes
   const explicitVoice = spec.voice && String(spec.voice).toLowerCase() !== 'auto'
   let voice
   if (explicitVoice) {
@@ -284,8 +303,8 @@ async function buildOutputs(spec, outDir) {
   if (brand?.fontFamily && !spec.brand?.fontFamily) {
     spec.brand = { ...(spec.brand || {}), ...brand }
   }
-  const background = spec.background && spec.background !== 'auto' ? spec.background : dir.background
-  const captionStyle = spec.captionStyle && spec.captionStyle !== 'auto' ? spec.captionStyle : dir.captionStyle
+  const background = spec.background && spec.background !== 'auto' ? spec.background : (genes.background || dir.background)
+  const captionStyle = spec.captionStyle && spec.captionStyle !== 'auto' ? spec.captionStyle : (genes.captionStyle || dir.captionStyle)
   const music = spec.music && spec.music !== 'auto' ? spec.music : dir.music
   const badge = Boolean(spec.badge)
   const emojis = Boolean(spec.emojis)
@@ -303,10 +322,11 @@ async function buildOutputs(spec, outDir) {
   const format = normalizeFormat(spec.format)
   const quality = resolveQuality(spec.quality)
   const fps = Number(spec.fps) === 60 ? 60 : 30
-  const bpm = Math.max(60, Math.min(200, Number(spec.bpm) || dir.bpm))
+  const bpm = Math.max(60, Math.min(200, Number(spec.bpm) || (dir.bpm + (Number(genes.bpmShift) || 0))))
   const snapToBeat = Boolean(spec.snapToBeat)
-  const layout = spec.layout && spec.layout !== 'auto' ? spec.layout : (dir.layout || 'default')
+  const layout = spec.layout && spec.layout !== 'auto' ? spec.layout : (genes.layout || dir.layout || 'default')
   const frame = spec.frame && spec.frame !== 'auto' ? spec.frame : dir.frame
+  const transition = spec.transition && spec.transition !== 'auto' ? spec.transition : (genes.transition || dir.transition)
   const rate = typeDef.voiceRate || voice.rate
   const pageDisplayFont = pageInfo ? (pageInfo.displayFont || pageInfo.fontFamily || '') : ''
   const pageBodyFont = pageInfo ? (pageInfo.fontFamily || '') : ''
@@ -315,11 +335,12 @@ async function buildOutputs(spec, outDir) {
     displayFont: brand?.fontFamily || pageDisplayFont || dir.displayFont, displayWeight: dir.displayWeight,
     bodyFont: brand?.fontFamily || pageBodyFont || dir.bodyFont, bodyWeight: dir.bodyWeight,
     monoFont: dir.monoFont, displayTracking: dir.displayTracking,
-    uppercase: dir.uppercase, titleAlign: dir.titleAlign,
-    cardStyle: dir.cardStyle, stageGrammar: dir.stageGrammar || 'full-bleed-editorial', decoration: dir.decoration,
-    transition: dir.transition, seed: dir.seed,
+    uppercase: dir.uppercase, titleAlign: genes.titleAlign || dir.titleAlign,
+    cardStyle: genes.cardStyle || dir.cardStyle, stageGrammar: genes.stageGrammar || dir.stageGrammar || 'full-bleed-editorial',
+    decoration: genes.decoration || dir.decoration,
+    transition, motionPace: genes.motionPace || 'steady', seed: dir.seed,
   }
-  console.log(`\n🎨 Creative direction: ${dir.name} — ${dir.tagline} (${dir.id} · voice ${voice.name} · ${music} @ ${bpm} BPM)`)
+  console.log(`\n🎨 Creative direction: ${dir.name} — ${dir.tagline} (${dir.id} · ${geneSel.variant} ${geneSel.label} · voice ${voice.name} · ${music} @ ${bpm} BPM)`)
 
   console.log('\n🧭 Building plan…')
   const plan = generatePlan(brief)
@@ -402,6 +423,12 @@ async function buildOutputs(spec, outDir) {
     scenes = fixed.scenes.map((s) => ({ ...s, themeId: theme }))
     fixedChanges = fixed.changes
   }
+
+  scenes = scenes.map((s, i) => ({
+    ...s,
+    transition: spec.storyboardPath ? s.transition : (i === 0 ? (s.transition || 'fade') : (transition || s.transition)),
+    stageGrammar: s.stageGrammar || genes.stageGrammar || dir.stageGrammar || 'full-bleed-editorial',
+  }))
 
   const score = scoreScript(scenes, rate)
   console.log(`   Script check: ${score.overall}/100 (hook ${score.hook} · retention ${score.retention} · clarity ${score.clarity} · cta ${score.cta}) · ≈${score.estSeconds}s`)
@@ -522,9 +549,12 @@ async function buildOutputs(spec, outDir) {
     theme,
     background,
     captionStyle,
+    transition,
     music,
     vibe: dir.id,
     vibeName: dir.name,
+    variant: geneSel.variant,
+    genes,
     musicSeed: dir.seed,
     badge,
     emojis,
@@ -544,6 +574,10 @@ async function buildOutputs(spec, outDir) {
     deterministic: spec.deterministic,
     lengthSec: brief.lengthSec,
     mode,
+  }
+  for (const k of ['_noLearn', '_noRefine', '_visionFixed']) delete resolvedSpec[k]
+  if (resolvedSpec.storyboardPath && resolve(resolvedSpec.storyboardPath) === resolve(join(outDir, 'storyboard.json'))) {
+    delete resolvedSpec.storyboardPath
   }
   await writeFile(join(outDir, 'project.json'), JSON.stringify({
     spec: resolvedSpec,
@@ -609,7 +643,7 @@ async function buildOutputs(spec, outDir) {
       captionStyle, theme, customTheme, background, frame, badge, emojis, music, bpm, snapToBeat, layout,
       quality, fps, logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
-      design, defaultTransition: dir.transition, musicSeed: dir.seed,
+      design, defaultTransition: transition, musicSeed: dir.seed,
       outMp4, outPreview, outThumbnail,
       onProgress: (pct) => {
         if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
@@ -626,7 +660,7 @@ async function buildOutputs(spec, outDir) {
       quality, fps, screenStartOffset,
       logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
-      design, defaultTransition: dir.transition, musicSeed: dir.seed,
+      design, defaultTransition: transition, musicSeed: dir.seed,
       outVideo: outWebm, outPreview, outThumbnail,
       onProgress: (pct) => {
         if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
@@ -662,23 +696,68 @@ async function buildOutputs(spec, outDir) {
         targetScene.headline = targetScene.onScreenText
       }
       await writeFile(join(outDir, 'storyboard.json'), JSON.stringify(storyboard, null, 2))
-      return buildOutputs({ ...spec, storyboardPath: join(outDir, 'storyboard.json'), _visionFixed: true }, outDir)
+      return buildOutputs({ ...spec, vibe: dir.id, variant: geneSel.variant, genes, storyboardPath: join(outDir, 'storyboard.json'), _visionFixed: true }, outDir)
     }
   }
+
+  const refineRounds = spec._noRefine ? 0 : (spec.refine === false ? 0 : (spec.refine === undefined || spec.refine === true ? 1 : Math.max(0, Math.min(5, Number(spec.refine) || 0))))
+  let critiqueReport = null
+  if (refineRounds > 0 && !spec.storyboardOnly) {
+    console.log(`\n🎬 Refining: critique pass up to ${refineRounds} round${refineRounds > 1 ? 's' : ''} (auto-fix + re-render weak scenes)…`)
+    critiqueReport = await critiqueOutput(outDir, {
+      rerender: true,
+      maxRounds: refineRounds,
+      rerenderFn: async (_sb, sbPath) => {
+        await buildOutputs({ ...spec, vibe: dir.id, variant: geneSel.variant, genes, storyboardPath: sbPath, _noRefine: true, _noLearn: true, _visionFixed: true }, outDir)
+      },
+    })
+    if (critiqueReport.fixesApplied?.length) {
+      console.log(`   ✏️  Applied ${critiqueReport.fixesApplied.length} fix(es)${critiqueReport.rerendered ? ' and re-rendered' : ''}.`)
+      for (const f of critiqueReport.fixesApplied) console.log(`      • ${f}`)
+    } else {
+      console.log('   ✅ No fixable scene issues found.')
+    }
+    evalRes = await evaluateOutput(outDir)
+  }
+
   console.log('\n🔎 Evaluation:')
   for (const c of evalRes.checks) {
     const icon = c.status === 'PASS' ? '✅' : c.status === 'WARN' ? '⚠️' : '❌'
     console.log(`   ${icon} ${c.name.padEnd(24)} ${c.detail}`)
   }
 
+  if (learnEnabled && ledgerPath) {
+    const record = await recordOutcomeToFile({
+      idea: directionIdea || brief.idea || effectiveIdea,
+      mode,
+      format,
+      vibe: dir.id,
+      variant: geneSel.variant,
+      genes,
+      seed: dir.seed,
+      eval: evalRes,
+      critique: critiqueReport ? {
+        passed: critiqueReport.passed,
+        highCount: critiqueReport.highCount,
+        medCount: critiqueReport.medCount,
+        problems: critiqueReport.problems,
+        fixesApplied: critiqueReport.fixesApplied,
+      } : null,
+      durationSec: evalRes.durationSec,
+    }, { path: ledgerPath, ledger }).catch(() => null)
+    if (record?.scored) {
+      console.log(`\n🧠 Learned: ${dir.id}/${geneSel.variant} → reward ${record.scored.reward.toFixed(2)} (score ${record.scored.score}/100) · ledger ${ledgerPath}`)
+    }
+  }
+
   const files = {}
-  for (const f of ['video.mp4', 'video.webm', 'preview.png', 'thumbnail.png', 'eval.json', 'script.txt', 'captions.srt', 'project.json', 'plan.md', 'POSTING.md', 'embed.html', 'player.html']) {
+  for (const f of ['video.mp4', 'video.webm', 'preview.png', 'thumbnail.png', 'eval.json', 'critique.json', 'script.txt', 'captions.srt', 'project.json', 'plan.md', 'POSTING.md', 'embed.html', 'player.html']) {
     try { files[f] = (await stat(join(outDir, f))).size } catch { /* optional */ }
   }
   console.log('\n✅ Done! Output in:', resolve(outDir))
   for (const [f, sz] of Object.entries(files)) console.log(`   ${f.padEnd(16)} ${sz ? (sz / 1024).toFixed(1) + ' KB' : 'MISSING!'}`)
-  console.log(`\nScore ${score.overall}/100 · ≈${score.estSeconds}s · Voice: ${voice.name} (${voice.gender}, ${voice.accentLabel}) · Format: ${format} · Vibe: ${dir.name} · Theme: ${theme} · Frame: ${frame} · 🎙️ ${voiceNote}`)
-  return { outDir, score, files, eval: evalRes, spec: { ...brief, format, voice: voice.id, vibe: dir.id, theme, frame, background } }
+  console.log(`\nScore ${score.overall}/100 · ≈${score.estSeconds}s · Voice: ${voice.name} (${voice.gender}, ${voice.accentLabel}) · Format: ${format} · Vibe: ${dir.name} (${geneSel.variant}) · Theme: ${theme} · Frame: ${frame} · 🎙️ ${voiceNote}`)
+  return { outDir, score, files, eval: evalRes, critique: critiqueReport, variant: geneSel.variant, genes, spec: { ...brief, format, voice: voice.id, vibe: dir.id, variant: geneSel.variant, theme, frame, background, transition } }
 }
 
 function execAsync(cmd, args, cwd) {
@@ -838,25 +917,94 @@ async function main() {
     return
   }
 
-  if (cmd === 'critique') {
-    if (!positional) { console.error('Usage: node cli.js critique <output-dir> [--no-rerender]'); closeRl(); process.exit(1) }
+  if (cmd === 'critique' || cmd === 'refine') {
+    if (!positional) { console.error(`Usage: node cli.js ${cmd} <output-dir> [--rounds 2] [--no-rerender]`); closeRl(); process.exit(1) }
     closeRl()
     const absDir = resolve(positional)
     const proj = await readFile(join(absDir, 'project.json'), 'utf8').then((s) => JSON.parse(s)).catch(() => null)
+    const rounds = cmd === 'refine' ? Math.max(1, Math.min(5, Number(flags.rounds ?? flags.refine) || 2)) : 1
     const report = await critiqueOutput(absDir, {
       rerender: flags['no-rerender'] !== 'true',
-      rerenderFn: proj?.spec ? async (_sb, sbPath) => buildOutputs({ ...proj.spec, storyboardPath: sbPath }, absDir) : null,
+      maxRounds: rounds,
+      rerenderFn: proj?.spec ? async (_sb, sbPath) => buildOutputs({ ...proj.spec, storyboardPath: sbPath, _noRefine: true, _noLearn: true, _visionFixed: true }, absDir) : null,
     })
-    console.log(`\n🎬 Editorial Critique (${report.framesSampled} frames @ 1fps): ${report.passed ? 'PASS' : 'NEEDS WORK'} (tech=${report.technicalPassed ? 'PASS' : 'FAIL'}, high=${report.highCount}, med=${report.medCount})`)
+    console.log(`\n🎬 Editorial Critique (${report.framesSampled} frames @ 1fps, ${report.iterations || 1} pass${(report.iterations || 1) > 1 ? 'es' : ''}): ${report.passed ? 'PASS' : 'NEEDS WORK'} (tech=${report.technicalPassed ? 'PASS' : 'FAIL'}, high=${report.highCount}, med=${report.medCount})`)
     console.log(`   Dimensions: hook=${report.dimensions.hook} · readability=${report.dimensions.readability} · proof=${report.dimensions.productProof} · variety=${report.dimensions.variety} · pacing=${report.dimensions.pacing}`)
+    for (const r of report.rounds || []) {
+      console.log(`   Round ${r.round}${r.final ? ' (final)' : ''}: score=${r.score} · passed=${r.passed ? 'PASS' : 'NEEDS WORK'} · tech=${r.fails} fail/${r.warns} warn · high=${r.high} med=${r.med}${r.fixesApplied?.length ? ` · ${r.fixesApplied.length} fix(es)` : ''}`)
+    }
     for (const p of report.problems) {
       console.log(`   [${p.timestamp}] (${p.severity.toUpperCase()} · ${p.dimension}) ${p.problem}`)
       if (p.fix) console.log(`      → Fix: ${p.fix.reason}`)
     }
     if (report.fixesApplied.length) {
-      console.log(`\n   ✏️  Applied ${report.fixesApplied.length} fix(es) to storyboard.json${report.rerendered ? ' and re-rendered once' : ''}.`)
+      console.log(`\n   ✏️  Applied ${report.fixesApplied.length} fix(es) to storyboard.json${report.rerendered ? ' and re-rendered' : ''}.`)
+    }
+    if (cmd === 'refine' && flags['no-learn'] !== 'true' && proj?.spec && proj.spec.learn !== false) {
+      const ledgerPath = proj.spec.ledgerPath || defaultLedgerPath()
+      if (ledgerPath) {
+        const finalEval = await evaluateOutput(absDir)
+        const rec = await recordOutcomeToFile({
+          idea: proj.spec.idea || '',
+          mode: proj.spec.mode || 'short',
+          format: proj.spec.format || '',
+          vibe: proj.spec.vibe || 'unknown',
+          variant: proj.spec.variant || 'v0',
+          genes: proj.spec.genes || null,
+          eval: finalEval,
+          critique: {
+            passed: report.passed,
+            highCount: report.highCount,
+            medCount: report.medCount,
+            problems: report.problems,
+            fixesApplied: report.fixesApplied,
+          },
+          durationSec: finalEval.durationSec,
+        }, { path: ledgerPath }).catch(() => null)
+        if (rec?.scored) console.log(`   🧠 Refine recorded: ${proj.spec.vibe}/${proj.spec.variant || 'v0'} → score ${rec.scored.score}/100`)
+      }
     }
     if (!report.passed) process.exit(1)
+    return
+  }
+
+  if (cmd === 'learn') {
+    closeRl()
+    const path = flags.path || flags.ledger || defaultLedgerPath()
+    if (flags.reset === 'true') {
+      const ok = await saveLedger(emptyLedger(), path)
+      console.log(ok ? `🧠 Reset learning ledger at ${path}` : '⚠️ Could not write ledger (learning disabled or path unavailable).')
+      return
+    }
+    const ledger = await loadLedger(path)
+    const summary = summarizeLedger(ledger)
+    if (flags.json === 'true') {
+      console.log(JSON.stringify({ path, ...summary }, null, 2))
+      return
+    }
+    console.log(`\n🧠 Vidsmith learning ledger — ${path || '(disabled)'}`)
+    console.log(`   ${summary.totalRuns} recorded run(s) · ${summary.arms.length} arm(s) · ${summary.ideas} idea(s)`)
+    if (summary.arms.length) {
+      console.log('\n   Direction / variant performance (by predicted reward):')
+      const arms = [...summary.arms].sort((a, b) => b.predicted - a.predicted || b.pulls - a.pulls)
+      for (const a of arms.slice(0, 20)) {
+        console.log(`   ${a.key.padEnd(30)} pulls=${String(a.pulls).padEnd(3)} avg=${a.avgReward === null ? '—' : a.avgReward.toFixed(2)} predicted=${a.predicted.toFixed(2)} fails=${a.fails}`)
+      }
+    }
+    if (summary.failures.length) {
+      console.log('\n   Failure memory (mode:vibe):')
+      for (const f of summary.failures.slice(0, 10)) {
+        const sigs = Object.entries(f.signatures).map(([k, v]) => `${k}×${v}`).join(', ')
+        console.log(`   ${f.key.padEnd(24)} failures=${f.count} · ${sigs || '—'}`)
+      }
+    }
+    if (summary.recentRuns.length) {
+      console.log('\n   Recent runs:')
+      for (const r of summary.recentRuns.slice(0, 5)) {
+        console.log(`   ${r.at.slice(0, 19).replace('T', ' ')}  ${String(r.vibe + '/' + r.variant).padEnd(26)} ${String(r.mode).padEnd(10)} score=${r.score} reward=${Number(r.reward).toFixed(2)}${r.clean ? ' clean' : ''}`)
+      }
+    }
+    if (!summary.arms.length) console.log('\n   No runs recorded yet. Render a video and it will be scored and logged here.')
     return
   }
 
@@ -864,7 +1012,7 @@ async function main() {
     if (!positional) { console.error('Usage: node cli.js review <output-dir>'); closeRl(); process.exit(1) }
     closeRl()
     const srv = await startReviewServer(resolve(positional))
-    console.log(`🎬 Vidsmith Review Studio running at ${srv.url} (Ctrl+C to stop)`)
+    console.log(`🎬 Vidsmith review timeline running at ${srv.url} (Ctrl+C to stop)`)
     return
   }
 
@@ -1023,6 +1171,9 @@ Usage:
   node cli.js page [--url http://localhost:5173 [--cmd "npm run dev"] | --html landing.html | --repo DIR | --idea "Product — tagline"] [--format 16:9|9:16|1:1] [--vibe auto|<id>] [--seed X] [--all-formats] [--cwd DIR] [--out DIR]
   node cli.js run spec.json [--vibe auto|<id>|random] [--out DIR] [--all-formats]
   node cli.js eval <output-dir>
+  node cli.js critique <output-dir> [--no-rerender]
+  node cli.js refine <output-dir> [--rounds 2] [--no-rerender]
+  node cli.js learn [--json] [--reset] [--path FILE]
   node cli.js review <output-dir>
   node cli.js voices
   node cli.js pitch --idea "..."
@@ -1038,6 +1189,9 @@ Render flags (create/demo/run):
   --mp4 | --no-mp4          force or disable H.264/AAC MP4 export
   --deterministic | --no-deterministic
                             frame-stepped renderer (default on when ffmpeg exists)
+  --refine N | --no-refine  critique + auto-fix + re-render passes after rendering (default 1)
+  --learn | --no-learn      read/update the learning ledger (default on)
+  --ledger FILE             learning ledger path (default ~/.vidsmith/learning.json, or VIDSMITH_LEDGER_PATH)
   --quality 720p|1080p      output resolution
   --fps 30|60               frame rate
   --bpm 120 --snap-beat     music tempo and beat-snapped scene timing

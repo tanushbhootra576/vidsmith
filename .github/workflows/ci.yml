@@ -36,7 +36,7 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Build web studio
+      - name: Build product page
         run: npm run build
 
   engine-smoke:

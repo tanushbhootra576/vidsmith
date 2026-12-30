@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
-import { readFile, writeFile, rm, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
   buildChapters, buildSrt, createStoryboard, enrichScenesWithVisuals, fixScript, generateCreativeBrief, generateDirections, generateScript, generateStoryboardOptions, normalizeFormat, resolveQuality, resolveVoice, scoreScript, scoreStoryboardOption, slugify, snapDurationToBeat, validateStoryboard,
@@ -16,7 +16,9 @@ import { getCachedVoice, hashSceneKey, saveCachedVoice } from '../cache.js'
 import { LOUDNORM_FILTER, MUSIC_STYLES, hasAudioStream, synthesizeMusicWav, synthesizeSfxEventsWav } from '../edit.js'
 import { DIRECTIONS, resolveDirection } from '../direction.js'
 import { MOTION_SYSTEM, computeRevealTimes, enforceTransitionCap } from '../motion.js'
-import { applyCritiqueFixes, reviewAsStrictEditor } from '../critique.js'
+import { applyCritiqueFixes, cleanEmDashes, critiqueOutput, reviewAsStrictEditor, scoreReview } from '../critique.js'
+import { GENE_POOLS, listVariants, resolveVariant, selectDesignVariant, VARIANT_COUNT } from '../genes.js'
+import { emptyLedger, ideaMemory, loadLedger, outcomeScore, rankArms, recordOutcome, saveLedger, summarizeLedger } from '../learn.js'
 
 test('resolveVoice selects Indian, US, and UK male/female voices', () => {
   const inMale = resolveVoice('auto', { accent: 'in', gender: 'male' })
@@ -342,6 +344,14 @@ test('enrichScenesWithVisuals assigns distinct visualTypes and topic-derived dia
   assert.ok(!diag.nodes.includes('Vector DB'))
 })
 
+test('enrichScenesWithVisuals keeps short on-screen headlines semantically complete', () => {
+  const brief = { idea: 'Morning focus ritual for deep work', isDemo: true }
+  const pick = (role, text) => enrichScenesWithVisuals([{ role, text }], brief)[0].onScreenText
+  assert.equal(pick('Hook', 'Why juggle five tools for Morning focus.'), 'Why juggle five tools for Morning focus')
+  assert.equal(pick('Point', 'Focus on one repeatable step for Morning focus ritual for deep work.'), 'Focus on one repeatable step')
+  assert.equal(pick('CTA', 'Follow for the next walkthrough, or try it in your own repo today.'), 'Follow for the next walkthrough')
+})
+
 test('createStoryboard outputs editable schema and validateStoryboard rejects placeholders and missing evidence', () => {
   const scenes = generateScript({ idea: 'Vidsmith video engine', audience: 'developers', lengthSec: 30 })
   const sb = createStoryboard({ idea: 'Vidsmith video engine', mode: 'launch' }, scenes, { format: '16:9' })
@@ -433,7 +443,7 @@ test('skill and release engine copies stay synchronized with source', async () =
   assert.equal(skillOpenCode, skillMain)
   assert.equal(skillRelease, skillMain)
 
-  const engineFiles = ['cli.js', 'brain.js', 'direction.js', 'cache.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'review.js', 'edit.js', 'eval.js', 'motion.js', 'critique.js', 'page.js', 'package.json']
+  const engineFiles = ['cli.js', 'brain.js', 'direction.js', 'cache.js', 'capture.js', 'voice.js', 'voice.ps1', 'render.js', 'review.js', 'edit.js', 'eval.js', 'motion.js', 'critique.js', 'page.js', 'learn.js', 'genes.js', 'package.json']
   for (const file of engineFiles) {
     const src = await readFile(join(root, 'engine', file), 'utf8')
     const rel = await readFile(join(root, 'release', 'vidsmith-skill-engine', 'engine', file), 'utf8')
@@ -647,6 +657,15 @@ test('webpage pipeline: theme contrast, landing page HTML, page storyboard, and 
   assert.match(html, /Nimbus/)
   assert.doesNotMatch(html, /undefined|\[object Object\]/)
 
+  const longIdea = buildLandingContent({
+    spec: { idea: 'Nimbus analytics that ship themselves', mode: 'webpage', lengthSec: 24 },
+    direction,
+  })
+  assert.equal(longIdea.brand, 'Nimbus analytics')
+  const longHtml = renderLandingHtml({ content: longIdea, theme, direction, spec: {} })
+  assert.match(longHtml, /<span class="brand-mark">N<\/span>Nimbus analytics/)
+  assert.doesNotMatch(longHtml, /vidsmith/i)
+
   const pageInfo = {
     brandName: 'Nimbus',
     title: 'Nimbus — analytics that ship themselves',
@@ -677,4 +696,186 @@ test('webpage pipeline: theme contrast, landing page HTML, page storyboard, and 
   assert.equal(sb.scenes[0].customImage, scenes[0].customImage)
   assert.equal(sb.scenes[0].evidence.kind, 'page-section')
   for (const s of sb.scenes) assert.ok(s.pageMotion && s.pageSection)
+})
+
+test('learn.js records eval + critique outcomes, persists a ledger, and ranks arms', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'vidsmith-ledger-'))
+  try {
+    const path = join(dir, 'learning.json')
+    const passed = [{ name: 'streams', status: 'PASS' }, { name: 'loudness', status: 'PASS' }]
+    const failed = [{ name: 'streams', status: 'FAIL' }, { name: 'loudness', status: 'FAIL' }]
+    assert.ok(outcomeScore({ checks: passed, critique: { passed: true, highCount: 0, medCount: 0 } }).reward > 0.95)
+    assert.ok(outcomeScore({ checks: failed, critique: { passed: false, highCount: 2, medCount: 1 } }).reward < 0.3)
+
+    const first = recordOutcome(emptyLedger(), {
+      idea: 'Alpha launch', mode: 'launch', format: '9:16', vibe: 'cobalt-pop', variant: 'v1',
+      eval: { checks: passed }, critique: { passed: true, highCount: 0, medCount: 0, problems: [] },
+    })
+    const second = recordOutcome(first.ledger, {
+      idea: 'Beta launch', mode: 'launch', format: '9:16', vibe: 'mono-noir', variant: 'v0',
+      eval: { checks: failed }, critique: { passed: false, highCount: 2, medCount: 1, problems: [{ dimension: 'hook', severity: 'high' }] },
+    })
+    assert.equal(second.ledger.runs.length, 2)
+    assert.equal(ideaMemory(second.ledger, 'alpha launch').lastVibe, 'cobalt-pop')
+    assert.ok(second.ledger.failures['launch:mono-noir'].count === 1)
+    assert.equal(await saveLedger(second.ledger, path), true)
+    const loaded = await loadLedger(path)
+    assert.equal(loaded.runs.length, 2)
+    assert.equal(loaded.ideaMemory['alpha launch'].lastVariant, 'v1')
+
+    const ranked = rankArms(['mono-noir', 'cobalt-pop'], { ledger: loaded, mode: 'launch', idea: 'Gamma', seed: '1' })
+    assert.equal(ranked[0].id, 'cobalt-pop')
+    const summary = summarizeLedger(loaded)
+    assert.equal(summary.totalRuns, 2)
+    assert.ok(summary.arms.some((a) => a.key === 'cobalt-pop' && a.pulls === 1))
+    assert.equal(summary.failures.length, 1)
+
+    await writeFile(path, '{not json')
+    assert.equal((await loadLedger(path)).runs.length, 0)
+    assert.equal(await loadLedger(join(dir, 'missing.json')).then((l) => l.runs.length), 0)
+    assert.equal(await saveLedger(loaded, null), false)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('resolveDirection uses the ledger for auto picks, avoids immediate repeats, and honors explicit vibes', () => {
+  const good = [{ name: 'streams', status: 'PASS' }]
+  let ledger = emptyLedger()
+  for (let i = 0; i < 4; i++) {
+    ledger = recordOutcome(ledger, {
+      idea: 'Same idea', mode: 'launch', vibe: 'cobalt-pop', variant: 'v2',
+      eval: { checks: good }, critique: { passed: true, highCount: 0, medCount: 0, problems: [] },
+    }).ledger
+  }
+  ledger = recordOutcome(ledger, {
+    idea: 'Other idea', mode: 'launch', vibe: 'mono-noir', variant: 'v0',
+    eval: { checks: [{ name: 'streams', status: 'FAIL' }] },
+  }).ledger
+
+  const noLedgerA = resolveDirection('auto', { idea: 'Same idea', seed: '7' })
+  const noLedgerB = resolveDirection('auto', { idea: 'Same idea', seed: '7' })
+  assert.equal(noLedgerA.id, noLedgerB.id)
+
+  const fresh = resolveDirection('auto', { idea: 'Brand new idea', mode: 'launch', ledger })
+  assert.equal(fresh.id, 'cobalt-pop')
+  const repeated = resolveDirection('auto', { idea: 'Same idea', mode: 'launch', ledger })
+  assert.notEqual(repeated.id, 'cobalt-pop')
+  assert.equal(resolveDirection('mono-noir', { idea: 'Same idea', ledger }).id, 'mono-noir')
+
+  const oneWin = recordOutcome(emptyLedger(), {
+    idea: 'First idea', mode: 'launch', vibe: 'cobalt-pop', variant: 'v2',
+    eval: { checks: good }, critique: { passed: true, highCount: 0, medCount: 0, problems: [] },
+  }).ledger
+  const rotated = resolveDirection('auto', { idea: 'Another new idea', mode: 'launch', ledger: oneWin })
+  assert.notEqual(rotated.id, 'cobalt-pop')
+
+  const oneFail = recordOutcome(emptyLedger(), {
+    idea: 'Failed idea', mode: 'launch', vibe: 'cobalt-pop', variant: 'v2',
+    eval: { checks: [{ name: 'streams', status: 'FAIL' }] },
+    critique: { passed: false, highCount: 1, medCount: 0, problems: [{ dimension: 'hook', severity: 'high' }] },
+  }).ledger
+  const afterFail = resolveDirection('auto', { idea: 'Another new idea', mode: 'launch', ledger: oneFail })
+  assert.notEqual(afterFail.id, 'cobalt-pop')
+})
+
+test('genes.js yields distinct coherent variants and learns winning variants without repeating an idea', () => {
+  for (const dir of DIRECTIONS) {
+    const variants = listVariants(dir, VARIANT_COUNT)
+    assert.equal(variants.length, VARIANT_COUNT)
+    assert.equal(new Set(variants.map((v) => JSON.stringify(v.genes))).size, VARIANT_COUNT, `${dir.id} variants must be distinct`)
+    const pools = GENE_POOLS[dir.id]
+    for (const v of variants) {
+      assert.ok(pools.grammar.includes(v.genes.stageGrammar) || v.genes.stageGrammar === dir.stageGrammar)
+      assert.ok(pools.cardStyle.includes(v.genes.cardStyle) || v.genes.cardStyle === dir.cardStyle)
+      assert.ok(['calm', 'steady', 'snappy'].includes(v.genes.motionPace))
+    }
+  }
+  const dir = DIRECTIONS.find((d) => d.id === 'swiss-modern')
+  const a = selectDesignVariant(dir, { idea: 'Same', seed: '42', mode: 'launch' })
+  const b = selectDesignVariant(dir, { idea: 'Same', seed: '42', mode: 'launch' })
+  assert.deepEqual(a.genes, b.genes)
+  assert.equal(a.variant, b.variant)
+
+  const goodEntry = (idea, variant) => ({
+    idea, mode: 'launch', vibe: 'swiss-modern', variant,
+    eval: { checks: [{ name: 'streams', status: 'PASS' }] },
+    critique: { passed: true, highCount: 0, medCount: 0, problems: [] },
+  })
+  let ledger = emptyLedger()
+  for (let i = 0; i < 4; i++) ledger = recordOutcome(ledger, goodEntry(`Older ${i}`, 'v3')).ledger
+  for (const [i, variant] of ['v0', 'v1', 'v2', 'v4'].entries()) {
+    ledger = recordOutcome(ledger, goodEntry(`Recent ${i}`, variant)).ledger
+  }
+  ledger = recordOutcome(ledger, {
+    idea: 'Bad one', mode: 'launch', vibe: 'swiss-modern', variant: 'v5',
+    eval: { checks: [{ name: 'streams', status: 'FAIL' }] },
+  }).ledger
+  const picked = selectDesignVariant(dir, { idea: 'Brand new', seed: '1', mode: 'launch', ledger })
+  assert.equal(picked.variant, 'v3')
+
+  ledger.ideaMemory.same = { lastVibe: 'swiss-modern', lastVariant: 'v3', runs: 1 }
+  const repeated = selectDesignVariant(dir, { idea: 'Same', seed: '1', mode: 'launch', ledger })
+  assert.notEqual(repeated.variant, 'v3')
+
+  const recentLedger = recordOutcome(ledger, goodEntry('Newest', 'v6')).ledger
+  const afterRecent = selectDesignVariant(dir, { idea: 'Brand new', seed: '1', mode: 'launch', ledger: recentLedger })
+  assert.notEqual(afterRecent.variant, 'v6')
+
+  const pinned = resolveVariant(dir, { variant: 'v3' })
+  assert.equal(pinned.variant, 'v3')
+  const expectedV3 = listVariants(dir, VARIANT_COUNT).find((v) => v.id === 'v3')
+  assert.deepEqual(pinned.genes, expectedV3.genes)
+  assert.equal(resolveVariant(dir, { variant: 'bogus' }), null)
+})
+
+test('critique cleans em dashes and iterates fix + re-render rounds', async () => {
+  assert.equal(cleanEmDashes('Fast — clean — ready.'), 'Fast, clean, ready.')
+  const sb = {
+    mode: 'launch',
+    scenes: [
+      { role: 'Hook', shot: 'full-bleed-ui', onScreenText: 'Fast — launch', narration: 'Made for teams — fast and clean.', duration: 4 },
+      { role: 'CTA', shot: 'split', onScreenText: 'Start now', narration: 'Open the tool and try it today.', duration: 4 },
+    ],
+  }
+  const review = reviewAsStrictEditor({
+    storyboard: sb,
+    project: { spec: { mode: 'launch' }, timings: [{ start: 0, duration: 4 }, { start: 4, duration: 4 }] },
+    samples: [],
+    techEval: { passed: false, checks: [] },
+  })
+  const emProblem = review.problems.find((p) => p.fix?.field === 'emDash')
+  assert.ok(emProblem)
+  const fixed = applyCritiqueFixes(sb, [emProblem])
+  assert.equal(fixed.applied.length, 1)
+  assert.equal(/—/.test(JSON.stringify(fixed.storyboard)), false)
+  assert.ok(scoreReview(review, { fails: 1, warns: 0 }) < scoreReview({ highCount: 0, medCount: 0 }, { fails: 0, warns: 0 }))
+
+  const dir = await mkdtemp(join(tmpdir(), 'vidsmith-refine-'))
+  try {
+    await writeFile(join(dir, 'project.json'), JSON.stringify({
+      spec: { mode: 'launch', idea: 'Refine demo' },
+      scenes: sb.scenes,
+      timings: [{ start: 0, duration: 4 }, { start: 4, duration: 4 }],
+    }, null, 2))
+    await writeFile(join(dir, 'storyboard.json'), JSON.stringify(sb, null, 2))
+    let rerenders = 0
+    const report = await critiqueOutput(dir, {
+      maxRounds: 2,
+      rerender: true,
+      rerenderFn: async () => { rerenders += 1 },
+    })
+    assert.equal(rerenders, 1)
+    assert.equal(report.rerendered, true)
+    assert.equal(report.fixesApplied.length, 1)
+    assert.match(report.fixesApplied[0], /Replace em dashes/)
+    assert.ok(report.rounds.length >= 2)
+    assert.equal(report.finalTechnicalPassed, false)
+    const saved = JSON.parse(await readFile(join(dir, 'storyboard.json'), 'utf8'))
+    assert.equal(/—/.test(JSON.stringify(saved)), false)
+    const critiqueFile = JSON.parse(await readFile(join(dir, 'critique.json'), 'utf8'))
+    assert.equal(critiqueFile.fixesApplied.length, 1)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

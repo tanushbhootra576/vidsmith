@@ -1076,7 +1076,7 @@ export async function prepareWebpage(spec = {}, outDir, { direction = {}, theme 
       const content = buildLandingContent({
         spec: { ...spec, idea },
         direction,
-        repo: pkg ? { name: pkg.name, description: explicitIdea ? '' : pkg.description } : null,
+        repo: pkg && !explicitIdea ? { name: pkg.name, description: pkg.description } : null,
       })
       const html = renderLandingHtml({ content, theme: theme || THEMES[0], direction, spec: { ...spec, idea } })
       htmlPath = join(pageDir, 'index.html')

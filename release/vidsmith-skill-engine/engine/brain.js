@@ -1,4 +1,4 @@
-// Vidsmith brain — offline script engine (CLI port of the web studio logic).
+// Vidsmith brain - offline script engine.
 // No API keys needed. Structure mirrors src/lib/viral.ts so results match the web app.
 import { VIDEO_TYPES, getVideoType } from './types/index.js'
 import { enforceTransitionCap } from './motion.js'
@@ -72,14 +72,29 @@ export function estimateSeconds(text, rate = 1) {
 }
 function shortHeadline(text, maxWords = 6) {
   const cleaned = String(text || '').replace(/\s+/g, ' ').trim()
-  const firstClause = cleaned.split(/[.!?]+/)[0] || cleaned
-  const words = firstClause.split(/\s+/).filter(Boolean)
-  const slice = words.slice(0, Math.min(maxWords, words.length))
+  const firstClause = (cleaned.split(/[.!?]+/)[0] || cleaned).trim()
+  const allWords = firstClause.split(/\s+/).filter(Boolean)
   const dangling = new Set(['a', 'an', 'the', 'in', 'on', 'at', 'by', 'for', 'to', 'of', 'or', 'and', 'with', 'from', 'as'])
-  while (slice.length > 2 && dangling.has(slice[slice.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) {
-    slice.pop()
+  let words = allWords
+  if (allWords.length > maxWords) {
+    const commaParts = firstClause.split(/\s*[,;:]\s*/).filter(Boolean)
+    if (commaParts.length > 1) {
+      const head = commaParts[0].split(/\s+/).filter(Boolean)
+      if (head.length >= 3 && head.length <= maxWords) words = head
+    }
   }
-  return slice.join(' ').replace(/[,:;—-]+$/, '').trim()
+  if (words === allWords && allWords.length > maxWords) {
+    words = allWords.slice(0, maxWords)
+    if (words.length > 3) {
+      const prep = new Set(['for', 'with', 'to', 'of', 'in', 'on', 'at', 'by', 'from', 'as', 'and', 'or'])
+      const prev = words[words.length - 2].toLowerCase().replace(/[^a-z]/g, '')
+      if (prep.has(prev)) words = words.slice(0, -2)
+    }
+  }
+  while (words.length > 2 && dangling.has(words[words.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) {
+    words = words.slice(0, -1)
+  }
+  return words.join(' ').replace(/[,:;—-]+$/, '').trim()
 }
 const topicOf = (idea) => {
   const t = String(idea || '').trim().replace(/\s+/g, ' ')
@@ -283,7 +298,7 @@ export function enrichScenesWithVisuals(scenes, brief = {}) {
       next.cardLayout = layouts[(i + hashPick(t, 3)) % layouts.length]
     }
     if (!next.headline && !next.onScreenText) {
-      next.headline = shortHeadline(narration || t, 6)
+      next.headline = shortHeadline(narration || t, 7)
     }
     next.onScreenText = String(next.onScreenText || next.headline || '').trim()
     next.headline = next.onScreenText
@@ -753,7 +768,8 @@ export function fixScript(scenes, brief) {
     for (const [re, rep] of FILLERS) t = t.replace(re, rep)
     t = t.replace(HYPE_WORDS_RE, '')
     for (const [re, rep] of CONTRACTIONS) t = t.replace(re, rep)
-    t = t.replace(/\s{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').trim()
+    t = t.replace(/\s*—\s*/g, ', ').replace(/(,\s*){2,}/g, ', ')
+    t = t.replace(/\s{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').replace(/,\s*([.!?])/g, '$1').trim()
     if (t && t !== s.text.trim()) changes.push(`Scene ${i + 1}: tightened spoken copy.`)
     return { ...s, text: t || s.text, narration: t || s.text }
   })
@@ -764,7 +780,7 @@ export function fixScript(scenes, brief) {
     if (!(hasHookPower(first.text) && w <= 18)) {
       first.text = buildHooks(brief)[0]
       first.narration = first.text
-      first.onScreenText = shortHeadline(first.text, 6)
+      first.onScreenText = shortHeadline(first.text, 7)
       first.headline = first.onScreenText
       changes.push('Hook rewritten with a bold claim + curiosity gap.')
     }

@@ -2,16 +2,18 @@
 
 ## Overview
 
-Vidsmith is a local-first, terminal-driven video creation engine, agent skill, and optional web studio.
+Vidsmith is a local-first, terminal-driven, self-improving video creation engine, agent skill, and product page.
 
 ## Directory Layout
 
 - `engine/`: Core Node.js CLI pipeline (ESM, zero required API keys).
-  - `cli.js`: Command entrypoint (`create`, `page`, `demo`, `run`, `pitch`, `eval`, `voices`), flag parser, and orchestrator (`buildOutputs`). Includes webpage-first auto-preparation, brand/URL extraction, and per-mode voice pacing.
+  - `cli.js`: Command entrypoint (`create`, `page`, `demo`, `run`, `pitch`, `eval`, `critique`, `refine`, `learn`, `review`, `voices`), flag parser, and orchestrator (`buildOutputs`). Includes webpage-first auto-preparation, brand/URL extraction, design-gene selection, auto-refine, learning-ledger recording, and per-mode voice pacing.
   - `brain.js`: Voice/theme/format definitions, 3-direction pitch generator, typed script/template generation (`launch`, `feature`, `hackathon`, `walkthrough`, `tutorial`, `short`, `webpage`), storyboard options/scoring, evidence validation, viral scoring, auto-fixer, SRT & chapter builders.
   - `page.js`: Webpage-first pipeline. Generates a responsive landing page from the resolved direction or loads an existing URL/HTML/repo, captures each section at the target aspect ratio with Playwright (`page-shots/section-*.png`), extracts palette/fonts/brand, and builds a `page-hero`/`page-scroll`/`page-zoom`/`page-pan` storyboard narrated from the page's own copy. Writes `page/index.html`, `page.json`, and `page-shots/`.
-  - `direction.js`: Ten complete creative directions (`ink-editorial`, `brutal-poster`, `midnight-terminal`, `swiss-modern`, `neon-dusk`, `warm-zine`, `deep-blueprint`, `solar-cinema`, `mono-noir`, `cobalt-pop`) bundling palette, typography, card/frame language, backdrop, captions, transition, music style, tempo, and default voice; deterministic per-idea resolution with `--vibe` / `--seed` overrides.
-  - `motion.js` & `critique.js`: Deterministic reveal timing / transition-cap enforcement and the strict-editor critique pass that flags static holds, repeated shots, weak evidence, and missing product footage, with safe auto-fixes.
+  - `direction.js`: Ten complete creative directions (`ink-editorial`, `brutal-poster`, `midnight-terminal`, `swiss-modern`, `neon-dusk`, `warm-zine`, `deep-blueprint`, `solar-cinema`, `mono-noir`, `cobalt-pop`) bundling palette, typography, card/frame language, backdrop, captions, transition, music style, tempo, and default voice; deterministic per-idea resolution with `--vibe` / `--seed` overrides and ledger-informed auto selection.
+  - `genes.js`: Per-direction coherent design-gene pools (stage grammar, card style, title alignment/decoration, backdrop, caption style, transition, layout, motion pace, tempo shift) with seeded variant enumeration and ledger-driven suggestion that avoids repeating the last variant for the same idea.
+  - `learn.js`: Persistent learning ledger (`~/.vidsmith/learning.json`, overridable/disableable). Scores eval + critique outcomes per direction/variant/mode, computes smoothed arm rewards with exploration bonuses and failure penalties, and records idea-level variant/direction memory.
+  - `motion.js` & `critique.js`: Deterministic reveal timing / transition-cap enforcement and the strict-editor critique pass that flags static holds, repeated shots, weak evidence, em-dash copy, and missing product footage, with safe auto-fixes and an iterating refine loop that re-renders and re-reviews.
   - `types/`: Typed template definitions and validators for each storytelling mode, including `webpage`.
   - `voice.js` & `voice.ps1`: TTS synthesis (`edge-tts` with retry, Windows SAPI offline fallback, ElevenLabs), lead/tail silence trimming, long sentence-pause tightening with VTT cue remapping, and pure-Node WAV/MP3 duration measurement.
   - `capture.js`: Playwright live-app recorder with pre-recording route warmup, element-targeted scrolling, `type`, `upload`, `click`, `waitFor`, `highlight`, and bounding-box spotlight tracking.
@@ -19,16 +21,16 @@ Vidsmith is a local-first, terminal-driven video creation engine, agent skill, a
   - `edit.js`: FFmpeg binary resolution (`PATH` or `imageio-ffmpeg`), seeded deterministic WAV synthesis in seven music styles (`ambient`, `beat`, `lofi`, `pulse`, `cinematic`, `chiptune`, `uplift`), frame-pipe encoding, and `-14 LUFS` H.264/AAC MP4 mastering.
   - `eval.js`: Automated output verifier (MP4/WebM stream checks, loudness, silence, duration, dimensions, pace & continuity audits, copy anti-slop checks, and `eval/frame-*.png` extraction).
   - `cache.js`: SHA-256 segment cache for synthesized voice clips and VTT cues.
-  - `review.js`: Local click-to-edit review studio with Range-safe video serving and background re-render API.
+  - `review.js`: Local click-to-edit review timeline with Range-safe video serving and background re-render API.
 - `skill/` & `.opencode/skills/`: `vidsmith-video` skill instructions and cross-platform installers (`install.ps1`, `install.sh`).
-- `src/`: React + TypeScript + Vite + Tailwind CSS v4 landing page and Web Studio (script, preview, browser agent, AI settings). Self-hosted fonts live in `public/fonts/`.
+- `src/`: React + TypeScript + Vite + Tailwind CSS v4 product/landing page (the only web surface). Self-hosted fonts live in `public/fonts/`.
 - `release/`: Packaged skill + engine archive source.
 
 ## Pipeline Data Flow
 
 ```text
 spec / CLI flags / --url / --html / page
-  -> direction.js (vibe -> palette, typography, frame, backdrop, captions, transition, music, voice)
+  -> direction.js + learn.js (vibe -> ledger-ranked direction + design genes/variant)
   -> page.js (build or load webpage -> section screenshots + page metadata + page-copy storyboard)
   -> brain.js (pitch, plan, scenes, storyboard evidence, score, SRT, chapters)
   -> voice.js (edge-tts / SAPI clips + pause-tightened clips, remapped cues, exact durations)
@@ -36,6 +38,8 @@ spec / CLI flags / --url / --html / page
   -> render.js (headless Chromium canvas + Web Audio -> video.webm or deterministic pipe)
   -> edit.js (FFmpeg H.264/AAC + -14 LUFS loudnorm -> video.mp4)
   -> eval.js (stream, loudness, pace, continuity, copy & frame inspection -> eval.json)
+  -> critique.js (strict editor review -> auto-fix storyboard -> re-render -> re-evaluate, loops)
+  -> learn.js (score eval + critique -> record direction/variant/mode outcome + idea memory)
 ```
 
 ## Architectural Rules

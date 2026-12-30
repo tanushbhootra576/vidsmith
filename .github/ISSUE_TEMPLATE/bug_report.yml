@@ -13,7 +13,7 @@ body:
     id: reproduce
     attributes:
       label: Command or spec to reproduce
-      description: Paste the exact CLI command, spec JSON, or Studio steps.
+      description: Paste the exact CLI command or spec JSON.
       render: bash
     validations:
       required: true

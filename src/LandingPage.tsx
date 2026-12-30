@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowRight, ArrowUp, Bot, Check, ChevronRight, Clapperboard, Clock, Code, Copy, Download, Eye, Film, GitFork,
+  ArrowRight, ArrowUp, Bot, Check, ChevronRight, Clock, Code, Copy, Download, Eye, Film, GitFork,
   Heart, Layers, Menu, Mic, Play, Scale, ShieldCheck, Sliders, Sparkles, Star, Terminal, Users, Video, Volume2, X, Zap,
 } from 'lucide-react'
 import { CountUp, Reveal } from './components/Motion'
 import { useTypedText } from './lib/useTypedText'
 
-type PresetId = 'repo' | 'app' | 'formats' | 'review'
+type PresetId = 'repo' | 'app' | 'page' | 'formats' | 'review'
 type ModeId = 'hackathon' | 'tutorial' | 'launch' | 'walkthrough'
 type AccentFilter = 'all' | 'in' | 'us' | 'uk'
 
@@ -28,6 +28,13 @@ const PRESETS: Array<{ id: PresetId; label: string; blurb: string; command: stri
     outputs: ['video.mp4', 'video.webm', 'timings', 'project.json', 'eval.json'],
   },
   {
+    id: 'page',
+    label: 'Webpage to video',
+    blurb: 'Build a real landing page first, capture each section at the target ratio, narrate from the page copy, and master the cut.',
+    command: 'npm run video -- page --idea "Nimbus — analytics that ship themselves" --vibe brutal-poster --format 16:9 --length 32',
+    outputs: ['page/index.html', 'page-shots/section-*.png', 'page.json', 'video.mp4'],
+  },
+  {
     id: 'formats',
     label: 'Script to all formats',
     blurb: 'Write a script from one idea and export 16:9, 9:16, and 1:1 in a single run, reusing cached voice clips.',
@@ -37,7 +44,7 @@ const PRESETS: Array<{ id: PresetId; label: string; blurb: string; command: stri
   {
     id: 'review',
     label: 'Review and refine',
-    blurb: 'Open a local review studio to edit any scene script, re-render in the background, and inspect the eval report.',
+    blurb: 'Open the local click-to-edit review timeline, fix any scene, re-render in the background, and inspect the eval report.',
     command: 'npm run video -- review vidsmith-output/tutorial',
     outputs: ['localhost review UI', 'background re-render', 'eval report'],
   },
@@ -117,9 +124,9 @@ const PIPELINE = [
   },
   {
     step: '04',
-    module: 'eval.js · review.js',
-    title: 'Verify and refine',
-    body: 'Stream, frame, duration, and loudness checks land in eval.json. The local review studio lets you edit any scene and re-render on demand.',
+    module: 'eval.js · critique.js · learn.js',
+    title: 'Verify and self-improve',
+    body: 'Stream, frame, contrast, loudness, and copy checks land in eval.json. The critique pass fixes scenes, re-renders when needed, and logs what worked into the learning ledger so the next video picks stronger design genes.',
   },
 ]
 
@@ -127,10 +134,10 @@ const FEATURES = [
   { icon: Film, title: 'Frame-stepped renderer', body: 'Every frame is composed deterministically at exact integer timing. No dropped frames, no realtime screen-capture jitter.' },
   { icon: Volume2, title: 'Real audio mastering', body: 'Voice and a synthesized or custom music bed are mixed and normalized to -14 LUFS before H.264/AAC export.' },
   { icon: Mic, title: 'Cached neural voices', body: 'edge-tts, Piper, Kokoro, Windows SAPI, and ElevenLabs behind one interface. Per-segment SHA-256 cache makes re-renders fast.' },
-  { icon: Eye, title: 'Live app capture', body: 'Playwright walks your UI through scripted steps while syncing every scene to real captures, clicks, and cursor focus.' },
+  { icon: Eye, title: 'Webpage-first videos', body: 'Generate or capture a real landing page, screenshot every section at the target ratio, and narrate from the page copy itself.' },
   { icon: Layers, title: 'One spec, every ratio', body: 'Export 16:9, 9:16, and 1:1 in one pass with a contact-sheet index linking all three cuts.' },
-  { icon: ShieldCheck, title: 'Eval gate included', body: 'Checks streams, dimensions, duration, loudness, silence, captured frames, and script slop, then writes an eval.json verdict.' },
-  { icon: Sliders, title: 'Built-in review studio', body: 'A local click-to-edit timeline with Range-safe video serving and a background re-render API.' },
+  { icon: ShieldCheck, title: 'Eval gate included', body: 'Checks streams, dimensions, duration, loudness, silence, contrast, visual variety, and script slop, then writes an eval.json verdict.' },
+  { icon: Sliders, title: 'Self-improving engine', body: 'Every render is scored, auto-critiqued, and logged by design genes. High-scoring compositions are reused; weak ones get explored less.' },
   { icon: Terminal, title: 'Repo to video', body: 'Point demo at a repository. Vidsmith detects the package manager, framework, dev script, port, and then records it live.' },
 ]
 
@@ -216,7 +223,7 @@ function SectionIntro({ kicker, children, aside }: { kicker: string; children: R
   )
 }
 
-export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void }) {
+export default function LandingPage() {
   const [presetId, setPresetId] = useState<PresetId>('repo')
   const [copiedKey, setCopiedKey] = useState('')
   const [activeMode, setActiveMode] = useState<ModeId>('hackathon')
@@ -342,9 +349,9 @@ export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void
             <div className="hidden sm:block">
               <StarButton stars={stars} compact />
             </div>
-            <button type="button" onClick={onOpenStudio} className="btn btn-signal shine !px-4 !py-2.5 !text-[13px]">
-              <Clapperboard size={15} /> Open Studio
-            </button>
+            <a href="#cli" className="btn btn-signal shine !px-4 !py-2.5 !text-[13px]">
+              <Terminal size={14} /> Quick start
+            </a>
             <button
               type="button"
               onClick={() => setMenuOpen((v) => !v)}
@@ -383,7 +390,7 @@ export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void
             <div className="animate-rise">
               <span className="inline-flex items-center gap-2 rounded-full border border-ink/15 bg-bone px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-ink/75">
                 <span className="h-1.5 w-1.5 rounded-full bg-signal animate-live" />
-                Open source · MIT · CLI + Studio + Agent skill
+                Open source · MIT · CLI + Agent skill
               </span>
               <h1 className="display-title mt-6 text-[clamp(3rem,8.4vw,5.7rem)]">
                 Make video
@@ -391,14 +398,15 @@ export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void
                 like you <span className="serif-accent text-signal">ship</span> code.
               </h1>
               <p className="mt-6 max-w-xl text-[17px] leading-relaxed text-ink/70">
-                Vidsmith turns one spec into a finished short video: script, neural voiceover, live app capture,
-                burned-in captions, music, MP4 export, and an automated quality report. Drive it from the terminal,
-                the browser studio, or your coding agent.
+                Vidsmith turns one idea, webpage, or repo into a finished short video: script, neural voiceover, live
+                capture, burned-in captions, music, MP4 export, and an automated quality report. Every render is scored,
+                critiqued, auto-fixed, and learned from so the next cut looks sharper. Drive it from the terminal or your
+                coding agent.
               </p>
               <div className="mt-8 flex flex-wrap items-center gap-3">
-                <button type="button" onClick={onOpenStudio} className="btn btn-signal shine !px-5 !py-3.5 !text-[15px]">
-                  Open the Web Studio <ChevronRight size={17} className="transition-transform group-hover:translate-x-0.5" />
-                </button>
+                <a href="#cli" className="btn btn-signal shine !px-5 !py-3.5 !text-[15px]">
+                  Get started <ChevronRight size={17} className="transition-transform group-hover:translate-x-0.5" />
+                </a>
                 <a href="#demo" className="btn btn-ghost !px-5 !py-3.5 !text-[15px] hover:!border-signal hover:!text-signal">
                   <Play size={15} /> Watch the demo
                 </a>
@@ -519,7 +527,7 @@ export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void
           <div className="flex w-max animate-marquee items-center gap-8 font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-cream/70 hover:[animation-play-state:paused]">
             {[0, 1].map((dup) => (
               <div key={dup} className="flex shrink-0 items-center gap-8" aria-hidden={dup === 1}>
-                {['Script', 'Neural voice', 'Live capture', 'Captions', 'Beat sync', 'MP4 master', 'Eval gate', 'Review studio', 'All formats'].map((item) => (
+                {['Script', 'Neural voice', 'Live capture', 'Captions', 'Webpage-first', 'MP4 master', 'Eval gate', 'Self-improving', 'All formats'].map((item) => (
                   <span key={item} className="flex items-center gap-8">
                     {item} <Sparkles size={12} className="text-signal" />
                   </span>
@@ -633,17 +641,17 @@ export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void
               <Reveal variant="left">
                 <p className="eyebrow text-signal">02 / Terminal</p>
                 <h2 className="display-title mt-3 text-[clamp(2.2rem,5vw,3.7rem)] text-cream">
-                  A whole studio in <span className="serif-accent text-acid">one</span> command.
+                  A whole engine in <span className="serif-accent text-acid">one</span> command.
                 </h2>
                 <p className="mt-5 max-w-md text-[15px] leading-relaxed text-cream/65">
                   Pick a workflow, copy the command, and run it in your project. Every run writes video, captions,
-                  a project manifest, a posting pack, and an evaluation report.
+                  a project manifest, a posting pack, an evaluation report, and a learning record.
                 </p>
                 <div className="mt-8 space-y-3">
                   {[
-                    ['Web Studio', 'Write, preview, and export short clips in the browser. No install needed for the visual pass.'],
-                    ['CLI engine', 'FFmpeg-backed MP4 rendering with neural voiceover, live capture, and audio mastering.'],
-                    ['Agent skill', 'Install once, then ask your coding agent to make the video for you.'],
+                    ['Webpage first', 'Build or capture a real landing page, screenshot each section, and turn the page itself into the video.'],
+                    ['Self-improving engine', 'Every render feeds the learning ledger, so stronger compositions and cleaner scripts win over time.'],
+                    ['Agent skill', 'Install once, then ask your coding agent to plan, write, render, and improve the video for you.'],
                   ].map(([title, body], i) => (
                     <div key={title} className="group flex gap-3.5 rounded-2xl border border-white/10 bg-white/[0.035] p-4 transition-all duration-300 hover:-translate-y-0.5 hover:border-signal/50 hover:bg-white/[0.06]">
                       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/15 font-mono text-[11px] text-signal transition-colors group-hover:border-signal group-hover:bg-signal group-hover:text-white">0{i + 1}</span>
@@ -755,7 +763,7 @@ export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void
                     )
                   })}
                   <div className="mt-2 rounded-2xl border border-dashed border-ink/20 p-4 text-[12.5px] leading-relaxed text-ink/55">
-                    Browser studio covers script, voice personas, captions, and visual themes. The CLI adds live capture and MP4 master.
+                    Every mode adapts structure, pacing, and layout. The engine adds live capture, voice, music, and MP4 mastering.
                   </div>
                 </div>
               </Reveal>
@@ -877,7 +885,7 @@ export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void
               ))}
             </div>
             <p className="mt-5 text-[12.5px] text-ink/50">
-              Web Studio previews voices with your browser&apos;s speech engine. Install the CLI and run <code className="rounded bg-ink/8 px-1.5 py-0.5 font-mono text-[11px] text-ink/75">npm run video -- voices</code> to list every neural mapping.
+              Install the CLI and run <code className="rounded bg-ink/8 px-1.5 py-0.5 font-mono text-[11px] text-ink/75">npm run video -- voices</code> to list every neural mapping.
             </p>
           </div>
         </section>
@@ -1067,14 +1075,14 @@ export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void
                     Your next video is one <span className="serif-accent text-acid">command</span> away.
                   </h2>
                   <p className="mx-auto mt-5 max-w-xl text-[15px] leading-relaxed text-cream/65">
-                    Start in the browser with no setup, or wire the CLI into your repo for voiced MP4s and live app captures.
+                    Install once, then turn any idea, webpage, or repo into a voiced, captioned, mastered short video.
                   </p>
                   <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-                    <button type="button" onClick={onOpenStudio} className="btn btn-signal shine !px-5 !py-3.5 !text-[15px]">
-                      <Clapperboard size={16} /> Open the Web Studio
-                    </button>
-                    <a href="#cli" className="btn btn-outline-light !px-5 !py-3.5 !text-[15px]">
+                    <a href="#cli" className="btn btn-signal shine !px-5 !py-3.5 !text-[15px]">
                       <Terminal size={16} /> Copy a CLI command
+                    </a>
+                    <a href="#skill" className="btn btn-outline-light !px-5 !py-3.5 !text-[15px]">
+                      <Bot size={16} /> Install the agent skill
                     </a>
                     <StarButton stars={stars} dark />
                   </div>
@@ -1091,7 +1099,7 @@ export default function LandingPage({ onOpenStudio }: { onOpenStudio: () => void
             <div>
               <Wordmark />
               <p className="mt-3 max-w-sm text-[13px] leading-relaxed text-ink/55">
-                Open-source programmable video studio. Script, voice, capture, render, and evaluate without leaving your workflow.
+                Open-source programmable video engine. Script, voice, capture, render, evaluate, and improve without leaving your workflow.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-x-10 gap-y-2 text-[13px] font-semibold text-ink/65 sm:grid-cols-3">

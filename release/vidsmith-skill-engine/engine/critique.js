@@ -2,7 +2,7 @@
 // readability, product proof, variety, and pacing, returns timestamped problems
 // with fixes, applies them to storyboard.json, and triggers a single re-render.
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { estimateSeconds, SHOT_TYPES } from './brain.js'
 import { getFfmpegBin, runFfmpeg } from './edit.js'
@@ -23,6 +23,7 @@ function fmtTs(sec) {
 export async function sampleFramesPerSecond(videoPath, framesDir) {
   const bin = await getFfmpegBin()
   if (!bin || !existsSync(videoPath)) return []
+  await rm(framesDir, { recursive: true, force: true }).catch(() => {})
   await mkdir(framesDir, { recursive: true })
   const outPattern = join(framesDir, 'sec-%04d.png')
   await runFfmpeg(['-y', '-i', videoPath, '-vf', 'fps=1', outPattern], 60000).catch(() => {})
@@ -151,6 +152,20 @@ export function reviewAsStrictEditor({ storyboard, project, samples = [], techEv
       })
     }
 
+    const emDashes = ((String(sc.narration || sc.text || '').match(/—/g) || []).length) +
+      ((String(sc.onScreenText || sc.headline || '').match(/—/g) || []).length)
+    if (emDashes > 0) {
+      problems.push({
+        timestampSec: Math.round(ts),
+        timestamp: fmtTs(ts),
+        dimension: 'readability',
+        severity: 'medium',
+        sceneIndex: i,
+        problem: `Scene ${i + 1} uses ${emDashes} em dash(es) in spoken or on-screen copy.`,
+        fix: { field: 'emDash', value: 0, reason: 'Replace em dashes with commas or middle dots' },
+      })
+    }
+
     const narWords = String(sc.narration || sc.text || '').trim().split(/\s+/).filter(Boolean)
     if (dur > 12 || narWords.length > 26) {
       problems.push({
@@ -257,6 +272,14 @@ export function reviewAsStrictEditor({ storyboard, project, samples = [], techEv
   return { passed, technicalPassed, highCount, medCount, dimensions, problems }
 }
 
+export function cleanEmDashes(text, replacement = ', ') {
+  return String(text || '')
+    .replace(/\s*—\s*/g, replacement)
+    .replace(/(,\s*){2,}/g, ', ')
+    .replace(/,\s*([.!?])/g, '$1')
+    .trim()
+}
+
 export function applyCritiqueFixes(storyboard, problems = []) {
   if (!storyboard || !Array.isArray(storyboard.scenes)) return { storyboard, applied: [] }
   const next = JSON.parse(JSON.stringify(storyboard))
@@ -286,44 +309,105 @@ export function applyCritiqueFixes(storyboard, problems = []) {
     } else if (p.fix.field === 'duration') {
       sc.duration = p.fix.value
       applied.push(`Scene ${p.sceneIndex + 1}: ${p.fix.reason}`)
+    } else if (p.fix.field === 'emDash') {
+      const narration = cleanEmDashes(sc.narration || sc.text || '', ', ')
+      const onScreen = cleanEmDashes(sc.onScreenText || sc.headline || '', ' · ')
+      sc.narration = narration
+      sc.text = narration
+      if (sc.onScreenText || sc.headline) {
+        sc.onScreenText = onScreen
+        sc.headline = onScreen
+      }
+      applied.push(`Scene ${p.sceneIndex + 1}: ${p.fix.reason}`)
     }
   }
 
   return { storyboard: next, applied }
 }
 
-export async function critiqueOutput(outDir, { rerender = true, rerenderFn = null } = {}) {
+export function scoreReview(review, evalRes) {
+  const fails = Number(evalRes?.fails) || 0
+  const warns = Number(evalRes?.warns) || 0
+  const high = Number(review?.highCount) || 0
+  const med = Number(review?.medCount) || 0
+  return Number((100 - fails * 25 - warns * 4 - high * 12 - med * 4).toFixed(1))
+}
+
+function reviewSummary(review, evalRes) {
+  return {
+    passed: Boolean(review?.passed),
+    high: Number(review?.highCount) || 0,
+    med: Number(review?.medCount) || 0,
+    fails: Number(evalRes?.fails) || 0,
+    warns: Number(evalRes?.warns) || 0,
+    score: scoreReview(review, evalRes),
+  }
+}
+
+export async function critiqueOutput(outDir, { rerender = true, rerenderFn = null, maxRounds = 1 } = {}) {
   const projectPath = join(outDir, 'project.json')
   const sbPath = join(outDir, 'storyboard.json')
   const project = existsSync(projectPath) ? JSON.parse(await readFile(projectPath, 'utf8')) : null
-  const storyboard = existsSync(sbPath) ? JSON.parse(await readFile(sbPath, 'utf8')) : null
+  let currentStoryboard = existsSync(sbPath) ? JSON.parse(await readFile(sbPath, 'utf8')) : null
   const videoPath = existsSync(join(outDir, 'video.mp4')) ? join(outDir, 'video.mp4') : join(outDir, 'video.webm')
-
-  const techEval = await evaluateOutput(outDir)
-  const samples = await sampleFramesPerSecond(videoPath, join(outDir, 'critique-frames'))
-  const review = reviewAsStrictEditor({ storyboard, project, samples, techEval })
-
-  let applied = []
+  const limit = Math.max(1, Math.min(5, Number(maxRounds) || 1))
+  const history = []
+  const appliedAll = []
   let rerendered = false
-  if (review.problems.length > 0 && storyboard) {
-    const fixed = applyCritiqueFixes(storyboard, review.problems)
-    applied = fixed.applied
-    if (applied.length > 0) {
-      await writeFile(sbPath, JSON.stringify(fixed.storyboard, null, 2))
-      if (rerender && typeof rerenderFn === 'function') {
-        await rerenderFn(fixed.storyboard, sbPath)
-        rerendered = true
-      }
+  let lastEval = null
+  let lastReview = null
+  let lastSamples = []
+
+  const inspect = async (round) => {
+    const evalRes = await evaluateOutput(outDir)
+    const framesDir = join(outDir, round === 0 ? 'critique-frames' : `critique-frames-r${round}`)
+    const samples = await sampleFramesPerSecond(videoPath, framesDir)
+    const review = reviewAsStrictEditor({ storyboard: currentStoryboard, project, samples, techEval: evalRes })
+    return { evalRes, samples, review }
+  }
+
+  for (let round = 0; round < limit; round++) {
+    const inspected = await inspect(round)
+    lastEval = inspected.evalRes
+    lastSamples = inspected.samples
+    lastReview = inspected.review
+    const entry = { round, ...reviewSummary(lastReview, lastEval), fixesApplied: [] }
+    history.push(entry)
+
+    if (!currentStoryboard || !Array.isArray(currentStoryboard.scenes)) break
+    if (!lastReview.problems.some((p) => p.fix)) break
+    const fixed = applyCritiqueFixes(currentStoryboard, lastReview.problems)
+    if (!fixed.applied.length) break
+    entry.fixesApplied = fixed.applied
+    appliedAll.push(...fixed.applied)
+    currentStoryboard = fixed.storyboard
+    await writeFile(sbPath, JSON.stringify(currentStoryboard, null, 2))
+    if (rerender && typeof rerenderFn === 'function') {
+      await rerenderFn(currentStoryboard, sbPath)
+      rerendered = true
+    } else {
+      break
     }
   }
 
-  const finalEval = rerendered ? await evaluateOutput(outDir) : techEval
+  // A rerender may have happened on the last allowed round; inspect it so the
+  // report always describes the video that actually sits in outDir.
+  if (rerendered && history.length && history[history.length - 1].fixesApplied?.length) {
+    const inspected = await inspect(history.length)
+    lastEval = inspected.evalRes
+    lastSamples = inspected.samples
+    lastReview = inspected.review
+    history.push({ round: history.length, ...reviewSummary(lastReview, lastEval), fixesApplied: [], final: true })
+  }
+
   const report = {
-    ...review,
-    framesSampled: samples.length,
-    fixesApplied: applied,
+    ...lastReview,
+    framesSampled: lastSamples.length,
+    fixesApplied: appliedAll,
     rerendered,
-    finalTechnicalPassed: finalEval.passed,
+    finalTechnicalPassed: Boolean(lastEval?.passed),
+    rounds: history,
+    iterations: history.length,
     critiquedAt: new Date().toISOString(),
   }
   await writeFile(join(outDir, 'critique.json'), JSON.stringify(report, null, 2))

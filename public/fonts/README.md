@@ -1,6 +1,6 @@
 # Self-hosted fonts
 
-These `.woff2` files are bundled with the site so the Web Studio and landing page work offline and never block on a third-party font CDN. All three families are licensed under the SIL Open Font License 1.1.
+These `.woff2` files are bundled with the product page so it works offline and never blocks on a third-party font CDN. All families are licensed under the SIL Open Font License 1.1.
 
 | File | Family | Source | License |
 |---|---|---|---|

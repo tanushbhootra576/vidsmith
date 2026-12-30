@@ -97,11 +97,11 @@ export function buildHackathonScenes(brief, { cta = '' } = {}) {
     },
     {
       role: 'Point',
-      goal: 'Review studio: edit scenes and regenerate single clips',
+      goal: 'Review timeline: edit scenes and regenerate single clips',
       shot: 'split',
       visualType: 'kinetic-headline',
-      text: `Need a quick tweak? Open the interactive review studio to reorder scenes, swap shots, or regenerate a single voice clip without re-running the whole pipeline.`,
-      visual: 'interactive review studio',
+      text: `Need a quick tweak? Open the interactive review timeline to reorder scenes, swap shots, or regenerate a single voice clip without re-running the whole pipeline.`,
+      visual: 'interactive review timeline',
       duration: unit,
     },
     {

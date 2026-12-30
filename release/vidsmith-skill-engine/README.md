@@ -20,8 +20,13 @@ node engine/cli.js run video-spec.json --out vidsmith-output/my-video
 node engine/cli.js demo --repo https://github.com/user/repo --mode hackathon
 node engine/cli.js review vidsmith-output/my-video
 node engine/cli.js eval vidsmith-output/my-video
+node engine/cli.js critique vidsmith-output/my-video
+node engine/cli.js refine vidsmith-output/my-video --rounds 2
+node engine/cli.js learn
 node engine/cli.js voices
 ```
+
+Every render picks a creative direction and design variant, auto-critiques and refines weak scenes, and records the outcome in `~/.vidsmith/learning.json` (override or disable with `--ledger FILE`, `VIDSMITH_LEDGER_PATH`, or `--no-learn`).
 
 ## Agent skill usage
 

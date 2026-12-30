@@ -2,7 +2,7 @@
   "name": "vidsmith",
   "private": false,
   "version": "1.1.0",
-  "description": "Programmable video studio: script, neural voice, live app capture, captions, MP4 mastering and QA from the terminal, browser or coding agent.",
+  "description": "Self-improving programmable video engine: script, neural voice, live app capture, captions, MP4 mastering, QA and adaptive design from the terminal or coding agent.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -34,8 +34,7 @@
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwindcss": "^4.3.5",
-    "zustand": "^5.1.0"
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

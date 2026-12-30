@@ -6,6 +6,10 @@ All notable changes to Vidsmith are documented here. The format follows [Keep a 
 
 ### Added
 
+- Self-improving loop: `engine/learn.js` persistent learning ledger records eval + critique outcomes per direction, design variant, mode, and format; direction and variant selection use smoothed rewards, exploration bonuses, failure penalties, and idea-level memory to avoid repeating weak or identical runs. Ledger path is configurable (`--ledger`, `VIDSMITH_LEDGER_PATH`) and can be disabled (`--no-learn`); inspect with `node engine/cli.js learn`.
+- Design genes (`engine/genes.js`): every direction exposes coherent variant pools for stage grammar, card style, title decoration/alignment, backdrop, caption style, transition, layout, motion pace, and tempo shift; variants are recorded in `project.json` and rendered with a new `motionPace` control.
+- Iterating critique/refine pass: `critiqueOutput` can apply fixes, re-render, and re-review for multiple rounds (`--refine N`, `refine` CLI command), detects em-dash copy, and records round history in `critique.json`. Render runs auto-refine weak outputs and record outcomes automatically.
+- `learn` and `refine` CLI commands plus `--refine`, `--no-refine`, `--no-learn`, and `--ledger` flags.
 - Creative directions (`engine/direction.js`): ten complete visual and audio identities (`ink-editorial`, `brutal-poster`, `midnight-terminal`, `swiss-modern`, `neon-dusk`, `warm-zine`, `deep-blueprint`, `solar-cinema`, `mono-noir`, `cobalt-pop`) resolved per idea with `--vibe auto|<id>|random` and `--seed`.
 - Each direction bundles a palette, display/body/mono typography, title decoration, card style, frame, backdrop, caption style, transition, music style, tempo, and default voice.
 - New renderer styles: typography-aware titles and cards, ten backdrop treatments (`paper`, `stripes`, `dots`, `scanlines`, `blueprint`, `gradient-mesh`, `vignette`, `sunburst`, `blocks`, and existing solids/gradients), six caption treatments (`clean`, `minimal`, `boxed`, `neon`, `bold`, `off`), frame overlays (`cinema`, `brutal`, `print`, `terminal`, plus existing), and scene transitions (`halftone`, `flash`, `zoom-morph`, `wipe`, `pan-slide`, `shutter`, `iris`, `glitch`).
@@ -25,12 +29,16 @@ All notable changes to Vidsmith are documented here. The format follows [Keep a 
 - Voiceover clips are trimmed of lead/tail silence and long TTS sentence pauses are tightened with VTT cue times remapped, so narration flows without dead air.
 - MP4 muxing no longer drops speech after the second internal pause (removed the destructive mid-clip `silenceremove` filter); audio timing now matches the rendered scene timings.
 - Page-mode transitions no longer flash a full-frame color block over page screenshots during `pan-slide`.
+- Generated scripts and critique fixes now normalize em dashes so copy checks stay clean.
+
+### Removed
+
+- Browser app view and its studio routes, tabs, and source modules. The website is now a single product/landing page; all video creation runs through the terminal CLI or agent skill.
 
 ## [1.1.0] - 2026-12-29
 
 ### Added
 
-- Web Studio at `/?studio=1` with Create, Preview, Agent, and Settings tabs, offline script generation, procedural preview visuals, and CLI spec export.
 - Redesigned landing page with scroll progress, scroll-reveal motion, animated counters, interactive CLI presets, mode storyboards, voice filter, and agent-skill install tabs.
 - Self-hosted fonts, branded logo and favicon, and a demo video rendered with Vidsmith itself.
 - GitHub star buttons with live count, issue and PR templates, CI workflow, contributing guide, code of conduct, security policy, and MIT license file.
@@ -38,11 +46,11 @@ All notable changes to Vidsmith are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- Engine and web studio bugs around voice normalization, export options, and CLI error handling.
+- Engine bugs around voice normalization, export options, and CLI error handling.
 - Stale legacy artifacts and example references removed or generalized.
 
 ## [1.0.0] - 2026-12-20
 
 ### Added
 
-- Initial public release: CLI engine, neural voices, Playwright and terminal capture, deterministic frame-stepped renderer, captions, music mixing, `-14 LUFS` mastering, evaluation gate, review studio, agent skill, and multi-format exports.
+- Initial public release: CLI engine, neural voices, Playwright and terminal capture, deterministic frame-stepped renderer, captions, music mixing, `-14 LUFS` mastering, evaluation gate, local review timeline, agent skill, and multi-format exports.

@@ -13,7 +13,7 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: What should Vidsmith do? CLI flag, Studio control, new card style, etc.
+      description: What should Vidsmith do? CLI flag, design gene, new card style, etc.
     validations:
       required: true
   - type: textarea

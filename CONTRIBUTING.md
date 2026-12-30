@@ -17,7 +17,7 @@ For end-to-end rendering also install FFmpeg (or `pip install imageio-ffmpeg`) a
 
 ```bash
 npm test          # engine unit + sync tests
-npx tsc -b        # typecheck the web studio
+npx tsc -b        # typecheck the product page
 npm run lint      # oxlint
 npm run build     # production build
 ```
@@ -26,9 +26,9 @@ All four should pass. If your change touches `engine/`, copy the changed file in
 
 ## Good first contributions
 
-- A new offline script template or theme in `engine/brain.js` and `src/lib/viral.ts`
-- A new creative direction in `engine/direction.js`, music style in `engine/edit.js` + `engine/render.js`, or backdrop/card style in `engine/render.js`
-- Studio UX improvements in `src/App.tsx` or accessibility fixes in `src/LandingPage.tsx`
+- A new offline script template or theme in `engine/brain.js`
+- A new creative direction in `engine/direction.js`, design-gene pool in `engine/genes.js`, music style in `engine/edit.js` + `engine/render.js`, or backdrop/card style in `engine/render.js`
+- Learning-loop improvements in `engine/learn.js` / `engine/critique.js` or accessibility/product-page fixes in `src/LandingPage.tsx`
 - Documentation, examples, or a bug report with a minimal spec that reproduces the issue
 
 ## Pull request guidelines
