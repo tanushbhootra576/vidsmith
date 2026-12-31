@@ -18,7 +18,7 @@ Script · Neural voiceover · Live app capture · Word-synced captions · `-14 L
 [![GitHub stars](https://img.shields.io/github/stars/tanushbhootra576/vidsmith?style=flat&logo=github)](https://github.com/tanushbhootra576/vidsmith/stargazers)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-ff5a2a.svg)](CONTRIBUTING.md)
 
-[Watch the demo](site/public/demo/vidsmith-demo.mp4) · [Quick start](#quick-start) · [How it works](#how-it-works) · [CLI reference](#cli-reference) · [Agent skill](#use-with-your-coding-agent) · [Contributing](CONTRIBUTING.md)
+[**Live Site**](https://vidsmith.vercel.app/) · [Watch the demo](site/public/demo/vidsmith-demo.mp4) · [Quick start](#quick-start) · [CLI reference](#cli-reference) · [Agent skill](#use-with-your-coding-agent) · [`SKILL.md`](skill/vidsmith-video/SKILL.md) · [`llms.txt`](https://vidsmith.vercel.app/llms.txt) · [`llms-full.txt`](https://vidsmith.vercel.app/llms-full.txt) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -473,6 +473,13 @@ Any visual or audio field you leave out (`theme`, `frame`, `background`, `layout
 
 Install the `vidsmith-video` skill once and your coding agent can plan, write, and render videos for your repos:
 
+```bash
+# Any agent harness via skills CLI
+npx skills add tanushbhootra576/vidsmith --skill vidsmith-video
+```
+
+Or install directly from a local clone:
+
 ```powershell
 # Windows
 .\skill\install.ps1
@@ -482,6 +489,10 @@ Install the `vidsmith-video` skill once and your coding agent can plan, write, a
 # macOS / Linux
 ./skill/install.sh all
 ```
+
+Or point any coding agent straight at [`llms-full.txt`](https://vidsmith.vercel.app/llms-full.txt):
+
+> Read `https://vidsmith.vercel.app/llms-full.txt` and render a 16:9 hackathon demo video for this repository.
 
 Then ask:
 

@@ -1,0 +1,62 @@
+# Vidsmith — Complete Agent & CLI Reference
+
+> Local-first programmable video engine and coding-agent skill (`MIT` License).
+> Website: https://vidsmith.vercel.app/
+> Repository: https://github.com/tanushbhootra576/vidsmith
+> Compact index: https://vidsmith.vercel.app/llms.txt
+> Skill file: https://github.com/tanushbhootra576/vidsmith/blob/main/skill/vidsmith-video/SKILL.md
+
+## 1. Install
+
+```bash
+# Clone & install
+git clone https://github.com/tanushbhootra576/vidsmith.git
+cd vidsmith
+npm install && cd engine && npm install && cd ..
+python -m pip install edge-tts imageio-ffmpeg
+
+# Or install the coding-agent skill directly
+npx skills add tanushbhootra576/vidsmith --skill vidsmith-video
+```
+
+## 2. Core CLI Commands (`node engine/cli.js` / `npm run video --`)
+
+- `pitch --idea "<topic>"`: Preview 3 creative directions before rendering.
+- `create [--idea "..."] [--mode launch|feature|hackathon|walkthrough|tutorial|short] [--format 16:9|9:16|1:1] [--all-formats] [--vibe auto|<id>] [--voice auto|<id>] [--pick 1|2|3] [--yes] [--out DIR]`: Generate brief, 3 scored storyboards, voiceover, and MP4.
+- `demo (--url http://localhost:PORT | --repo <github-url>) [--cmd "npm run dev"] [--mode launch|hackathon|tutorial|walkthrough] [--all-formats] [--out DIR]`: Capture live app with Playwright (2x scale, click/box zoom log, hidden toasts/scrollbars) + render MP4.
+- `run <spec.json> [--all-formats] [--out DIR]`: Render from an explicit `spec.json` or `storyboard.json`.
+- `critique <out-dir>`: Sample 1 frame/sec, inspect hook/readability/proof/variety/pacing, patch `storyboard.json`, and re-render once.
+- `eval <out-dir>`: Run 22 automated quality gates (stream presence, `-14 LUFS`, static hold `<=3s`, silence gaps `<=0.7s`, clipping, repeated shots, transition cap `<=2`, product footage ratio `>=50%`, evidence citation).
+- `review <out-dir>`: Start local browser review studio (reorder, delete, rewrite scenes, swap shot, replace clip with own recording, regenerate single scene + voice).
+- `voices`: List all 10 built-in voices (`aarav`, `vikram`, `priya`, `meera`, `ryan`, `kabir`, `zara`, `emma`, `oliver`, `hollie`).
+
+## 3. Video Types (`engine/types/`)
+
+- `launch` (30–45s): Result first -> pain -> product reveal -> 3 moments -> CTA.
+- `feature` (20–40s): Old way -> single new feature live -> payoff.
+- `hackathon` (90–180s): Problem -> live demo (>=50% footage) -> how it works -> what was built -> impact.
+- `walkthrough` (60–240s): Continuous user journey with chapters and step labels.
+- `tutorial` (60–300s): Goal -> numbered steps with real commands -> result -> common mistake.
+- `short` (15–30s, `9:16`): Hook in 1.5s -> one idea -> large captions.
+
+## 4. Minimal `spec.json` Example
+
+```json
+{
+  "idea": "My App: Fast local search",
+  "mode": "hackathon",
+  "format": "16:9",
+  "quality": "1080p",
+  "fps": 60,
+  "vibe": "auto",
+  "voice": "aarav",
+  "url": "http://localhost:5173",
+  "cmd": "npm run dev",
+  "steps": [
+    { "scene": 1, "kind": "type", "target": "Search", "value": "hybrid rag" },
+    { "scene": 1, "kind": "press", "value": "Enter" },
+    { "scene": 2, "kind": "waitFor", "target": "Results", "value": "8000" },
+    { "scene": 2, "kind": "highlight", "target": "Results" }
+  ]
+}
+```
