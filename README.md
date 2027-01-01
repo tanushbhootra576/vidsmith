@@ -81,15 +81,18 @@ No required API keys. No cloud upload. Everything runs locally on your machine.
 - **One command from idea to MP4** — script, voice, visuals, captions, music, mastering, and QA.
 - **Repo, app, or webpage first** — shallow-clone a public repo, point at a live URL, or let Vidsmith build a landing page and film that actual page.
 - **Real capture, not mockups** — launch a dev server or clone a repo, then record the real UI with Playwright or run real terminal commands.
-- **Frame-stepped deterministic renderer** — every frame is composed at exact integer timing; no dropped frames or screen-recorder jitter.
-- **Cinematic motion and polish** — camera drift, push-in, and beat pulse per scene, kinetic title and caption reveals, beat-reactive cards, accent-edged transitions, animated backdrops, and atmospheric vignette and grain.
+- **Frame-stepped deterministic renderer** — every frame is composed at exact integer timing; no dropped frames or screen-recorder jitter. Choose 24 to 60 fps, including native 60 fps for silky motion.
+- **Cinematic motion and polish** — continuous camera drift, push-in, and smooth attack-shaped beat pulse per scene, kinetic title and caption reveals, beat-reactive cards, accent-edged transitions, animated backdrops, drifting particles, and atmospheric vignette and grain.
+- **Motion presets** — `off`, `calm`, `smooth`, `steady`, `snappy`, `hype`, and `wild` scale camera energy, easing pace, and beat pulse; or leave it to the design genes.
+- **Thirteen transition styles** — `fade`, `halftone`, `flash`, `zoom-morph`, `wipe`, `pan-slide`, `slide-up`, `curtain`, `stripe-wipe`, `shutter`, `iris`, `glitch`, and `none`, with a global `--transition` override.
 - **Ten creative directions, picked per idea** — each video gets its own palette, typography, card/frame language, backdrop, captions, transition, music style, tempo, and default voice.
 - **Five rich visual card types** — `terminal`, `diagram`, `stat`, `compare`, and `text-mask` for videos that do not need a screen recording.
 - **Seven storytelling modes** — `launch`, `feature`, `hackathon`, `walkthrough`, `tutorial`, `short`, and `webpage`, each with its own scene structure and pacing.
 - **Ten voices across Indian, US, and UK English** — male and female neural voices with offline fallbacks.
-- **Publish-ready audio** — seven seeded procedural music styles or a custom music bed, mixed with voiceover and normalized to `-14 LUFS` / `-1 dBTP`.
+- **Publish-ready audio** — nine seeded procedural music styles or a custom music bed, mixed with voiceover and normalized to `-14 LUFS` / `-1 dBTP`, with music/SFX volume controls and `--no-sfx`.
 - **Self-improving design** — seeded design genes vary composition; eval and critique auto-fix weak scenes and record outcomes in a learning ledger so future runs pick stronger, non-repeating variants.
 - **Agent skill included** — install `vidsmith-video` so your coding agent can plan and render videos for you.
+- **Brand and atmosphere controls** — `--color` accent override, `--grain` / `--vignette` (`off`, `subtle`, `strong`), `--no-particles`, a `--watermark` text badge, and image logos via `--logo`.
 - **Zero-config extras** — SRT captions, posting pack, HTML player, embed snippet, thumbnails, and a loudness report.
 
 ---
@@ -312,7 +315,7 @@ Different ideas hash to different directions automatically, so a launch for one 
 | `mono-noir` | `mono-cinema` | `cinema` | `vignette` | `clean` | ambient (70) | `emma` |
 | `cobalt-pop` | `cobalt-cream` | `clean` | `blocks` | `boxed` | uplift (122) | `priya` |
 
-Each direction also sets display/body/mono fonts, title tracking/casing, card styling, title decoration, a scene transition (`halftone`, `flash`, `zoom-morph`, `wipe`, `pan-slide`, `shutter`, `iris`, `glitch`), and a seeded music arrangement. `project.json` records the resolved direction, theme, frame, background, captions, music, BPM, and voice.
+Each direction also sets display/body/mono fonts, title tracking/casing, card styling, title decoration, a scene transition (`halftone`, `flash`, `zoom-morph`, `wipe`, `pan-slide`, `shutter`, `iris`, `glitch`, plus override styles `fade`, `slide-up`, `curtain`, `stripe-wipe`, `none`), and a seeded music arrangement. `project.json` records the resolved direction, theme, frame, background, captions, transition, motion, audio, music, BPM, and voice.
 
 ---
 
@@ -372,7 +375,13 @@ node engine/cli.js voices
 | `--repo` | git URL or path | Clone/inspect a repo; in `page` mode captures its local landing page if present |
 | `--format` | `16:9`, `9:16`, `1:1` (or `portrait` / `landscape` / `square`) | Single output ratio |
 | `--all-formats` | flag | Render all three ratios from one spec |
-| `--quality` / `--fps` | `720p`, `1080p` / `30`, `60` | Output resolution and frame rate |
+| `--quality` / `--fps` | `720p`, `1080p` / any integer `12`–`60` (`24`, `25`, `30`, `48`, `50`, `60`) | Output resolution and native frame rate |
+| `--motion` | `off`, `calm`, `smooth`, `steady`, `snappy`, `hype`, `wild` | Motion and camera energy preset; defaults to the design genes |
+| `--transition` | `fade`, `none`, `halftone`, `flash`, `zoom-morph`, `wipe`, `pan-slide`, `slide-up`, `curtain`, `stripe-wipe`, `shutter`, `iris`, `glitch` | Force one transition style across every scene |
+| `--color` / `--brandColor` | hex (`#ff5500`, `#f50`) | Override the theme accent color |
+| `--grain` / `--vignette` | `off`, `subtle`, `strong` | Atmosphere intensity |
+| `--particles` / `--no-particles` | flag | Toggle drifting ambient particles (default on) |
+| `--watermark` | text | Small text badge in the top-right corner |
 | `--vibe` | `auto` (default), `random`, or a direction ID | Full visual + audio direction; `--vibe auto` picks per idea |
 | `--seed` | value | Repeatable pick for `--vibe random` and seeded music key/progression |
 | `--theme` | built-in theme IDs, `custom`, `none` | Override the vibe's palette (`editorial-light`, `clean-dark`, `warm-paper`, `forest-ink`, `slate-blue`, `charcoal`, `ink-paper`, `brutal-signal`, `midnight-phosphor`, `swiss-red`, `neon-dusk`, `warm-zine`, `deep-blueprint`, `solar-plum`, `mono-cinema`, `cobalt-cream`) |
@@ -380,7 +389,8 @@ node engine/cli.js voices
 | `--bg` / `--background` | `solid`, `subtle-gradient`, `paper`, `stripes`, `dots`, `scanlines`, `blueprint`, `gradient-mesh`, `vignette`, `sunburst`, `blocks`, `none` | Override background treatment |
 | `--layout` | `default`, `split` | Override scene layout |
 | `--captionStyle` / `--captions` | `clean`, `bold`, `neon`, `minimal`, `boxed`, `off` / `none` | Override burned-in caption style |
-| `--music` | `off`, `ambient`, `beat`, `lofi`, `pulse`, `cinematic`, `chiptune`, `uplift` | Override procedural music style |
+| `--music` | `off`, `ambient`, `beat`, `lofi`, `pulse`, `cinematic`, `chiptune`, `uplift`, `synthwave`, `acoustic` | Override procedural music style |
+| `--musicVolume`, `--sfxVolume`, `--no-sfx` | number, number, flag | Audio mix controls (defaults `0.22`, `0.45`, SFX on) |
 | `--bpm`, `--snap-beat` | number, flag | Tempo and beat-aligned timing |
 | `--voice` / `--accent` / `--gender` | voice ID / `in`, `us`, `uk` / `male`, `female` | Pick a voice directly or by preset |
 | `--voiceover` | `auto`, `edge`, `sapi`, `piper`, `kokoro`, `elevenlabs`, `off` | Voice backend |

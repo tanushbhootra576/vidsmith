@@ -27,7 +27,8 @@ import { getVideoType, validateTypeInputs } from './types/index.js'
 import { buildPageStoryboard, prepareWebpage } from './page.js'
 import { MUSIC_STYLES, editVideo, hasFfmpeg } from './edit.js'
 import { evaluateOutput, visionReviewFrames } from './eval.js'
-import { renderVideo, renderVideoDeterministic, videoSize } from './render.js'
+import { MOTION_PRESET_NAMES } from './motion.js'
+import { ATMOSPHERE_LEVELS, FPS_OPTIONS, TRANSITION_STYLES, normalizeFps, normalizeHexColor, renderVideo, renderVideoDeterministic, videoSize } from './render.js'
 import { startReviewServer } from './review.js'
 import { generateClips } from './voice.js'
 
@@ -48,7 +49,7 @@ const pick = async (q, options, defIndex = 0) => {
   return hit || options[defIndex]
 }
 
-const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4', 'mp4', 'all-formats', 'snap-beat', 'deterministic', 'install', 'storyboard-only', 'no-refine', 'no-learn', 'learn', 'no-record', 'json', 'reset', 'no-rerender'])
+const BOOL_FLAGS = new Set(['yes', 'badge', 'emojis', 'photos', 'no-mp4', 'mp4', 'all-formats', 'snap-beat', 'deterministic', 'install', 'storyboard-only', 'no-refine', 'no-learn', 'learn', 'no-record', 'json', 'reset', 'no-rerender', 'no-sfx', 'particles', 'no-particles'])
 
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -62,9 +63,22 @@ const flagTrue = (flags, key) => flags[key] === 'true' || flags[key] === true
 const flagFalse = (flags, key) => flags[key] === 'false' || flags[key] === false
 const isBoolTrue = (v, fallback = false) => (v === undefined ? fallback : v === true || v === 'true')
 
-function applyRenderFlags(spec, flags) {
+export function applyRenderFlags(spec, flags) {
   if (flags.quality !== undefined) spec.quality = flags.quality
-  if (flags.fps !== undefined) spec.fps = Number(flags.fps) || spec.fps
+  if (flags.fps !== undefined) spec.fps = normalizeFps(flags.fps, spec.fps)
+  if (flags.motion !== undefined) spec.motion = flags.motion
+  if (flags.transition !== undefined) spec.transition = flags.transition
+  if (flags.color !== undefined) spec.accentColor = flags.color
+  else if (flags.brandColor !== undefined) spec.accentColor = flags.brandColor
+  else if (flags.accentColor !== undefined) spec.accentColor = flags.accentColor
+  if (flags.grain !== undefined) spec.grain = flags.grain
+  if (flags.vignette !== undefined) spec.vignette = flags.vignette
+  if (flags.particles !== undefined) spec.particles = flagTrue(flags, 'particles')
+  if (flags['no-particles'] !== undefined) spec.particles = !flagTrue(flags, 'no-particles')
+  if (flags.watermark !== undefined) spec.watermark = flags.watermark
+  if (flags.musicVolume !== undefined) spec.musicVolume = Number(flags.musicVolume)
+  if (flags.sfxVolume !== undefined) spec.sfxVolume = Number(flags.sfxVolume)
+  if (flags['no-sfx'] !== undefined) spec.sfx = !flagTrue(flags, 'no-sfx')
   if (flags.bpm !== undefined) spec.bpm = Number(flags.bpm) || spec.bpm
   if (flags.vibe !== undefined) spec.vibe = flags.vibe
   else if (flags.direction !== undefined) spec.vibe = flags.direction
@@ -321,12 +335,24 @@ async function buildOutputs(spec, outDir) {
   }
   const format = normalizeFormat(spec.format)
   const quality = resolveQuality(spec.quality)
-  const fps = Number(spec.fps) === 60 ? 60 : 30
+  const fps = normalizeFps(spec.fps, 30)
   const bpm = Math.max(60, Math.min(200, Number(spec.bpm) || (dir.bpm + (Number(genes.bpmShift) || 0))))
   const snapToBeat = Boolean(spec.snapToBeat)
   const layout = spec.layout && spec.layout !== 'auto' ? spec.layout : (genes.layout || dir.layout || 'default')
   const frame = spec.frame && spec.frame !== 'auto' ? spec.frame : dir.frame
-  const transition = spec.transition && spec.transition !== 'auto' ? spec.transition : (genes.transition || dir.transition)
+  const requestedTransition = String(spec.transition || '').toLowerCase()
+  const explicitTransition = TRANSITION_STYLES.includes(requestedTransition) ? requestedTransition : ''
+  const transition = explicitTransition || (spec.transition && spec.transition !== 'auto' ? spec.transition : (genes.transition || dir.transition))
+  const requestedMotion = String(spec.motion || '').toLowerCase()
+  const motion = MOTION_PRESET_NAMES.includes(requestedMotion) ? requestedMotion : ''
+  const accentColor = normalizeHexColor(spec.accentColor)
+  const grain = ATMOSPHERE_LEVELS.includes(String(spec.grain || '').toLowerCase()) ? String(spec.grain).toLowerCase() : 'subtle'
+  const vignette = ATMOSPHERE_LEVELS.includes(String(spec.vignette || '').toLowerCase()) ? String(spec.vignette).toLowerCase() : 'subtle'
+  const particles = spec.particles !== false
+  const watermark = String(spec.watermark || '').trim().slice(0, 48)
+  const musicVolume = spec.musicVolume === undefined || spec.musicVolume === '' || !Number.isFinite(Number(spec.musicVolume)) ? undefined : Math.max(0, Math.min(1.5, Number(spec.musicVolume)))
+  const sfxVolume = spec.sfxVolume === undefined || spec.sfxVolume === '' || !Number.isFinite(Number(spec.sfxVolume)) ? undefined : Math.max(0, Math.min(1.5, Number(spec.sfxVolume)))
+  const sfx = spec.sfx !== false
   const rate = typeDef.voiceRate || voice.rate
   const pageDisplayFont = pageInfo ? (pageInfo.displayFont || pageInfo.fontFamily || '') : ''
   const pageBodyFont = pageInfo ? (pageInfo.fontFamily || '') : ''
@@ -426,7 +452,7 @@ async function buildOutputs(spec, outDir) {
 
   scenes = scenes.map((s, i) => ({
     ...s,
-    transition: spec.storyboardPath ? s.transition : (i === 0 ? (s.transition || 'fade') : (transition || s.transition)),
+    transition: explicitTransition || (spec.storyboardPath ? s.transition : (i === 0 ? (s.transition || 'fade') : (transition || s.transition))),
     stageGrammar: s.stageGrammar || genes.stageGrammar || dir.stageGrammar || 'full-bleed-editorial',
   }))
 
@@ -550,6 +576,15 @@ async function buildOutputs(spec, outDir) {
     background,
     captionStyle,
     transition,
+    motion: motion || undefined,
+    accentColor: accentColor || undefined,
+    grain,
+    vignette,
+    particles,
+    watermark: watermark || undefined,
+    musicVolume,
+    sfxVolume,
+    sfx,
     music,
     vibe: dir.id,
     vibeName: dir.name,
@@ -644,6 +679,8 @@ async function buildOutputs(spec, outDir) {
       quality, fps, logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
       design, defaultTransition: transition, musicSeed: dir.seed,
+      accentColor, motion, grain, vignette, particles, watermark,
+      musicVolume, sfxVolume, sfx,
       outMp4, outPreview, outThumbnail,
       onProgress: (pct) => {
         if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
@@ -661,6 +698,7 @@ async function buildOutputs(spec, outDir) {
       logoDataUrl: logoAsset ? logoAsset.dataUrl : '',
       musicTrack: musicAsset ? { b64: musicAsset.b64, mime: musicAsset.mime } : null,
       design, defaultTransition: transition, musicSeed: dir.seed,
+      accentColor, motion, grain, vignette, particles, watermark, sfx,
       outVideo: outWebm, outPreview, outThumbnail,
       onProgress: (pct) => {
         if (pct !== lastPct && pct % 10 === 0) { console.log(`   rendering… ${pct}%`); lastPct = pct }
@@ -1193,11 +1231,22 @@ Render flags (create/demo/run):
   --learn | --no-learn      read/update the learning ledger (default on)
   --ledger FILE             learning ledger path (default ~/.vidsmith/learning.json, or VIDSMITH_LEDGER_PATH)
   --quality 720p|1080p      output resolution
-  --fps 30|60               frame rate
+  --fps ${FPS_OPTIONS.join('|')} (12-60)
+                            frame rate (60fps = smoothest motion)
+  --motion ${MOTION_PRESET_NAMES.join('|')}
+                            motion + camera energy preset (default: from design genes)
+  --transition ${TRANSITION_STYLES.join('|')}
+                            force one scene transition style across the whole video
+  --color #RRGGBB           override the theme accent color (also --brandColor)
+  --grain ${ATMOSPHERE_LEVELS.join('|')}   film grain intensity
+  --vignette ${ATMOSPHERE_LEVELS.join('|')}   edge darkening intensity
+  --particles | --no-particles   drifting ambient particles (default on)
+  --watermark TEXT          text badge in the top-right corner
   --bpm 120 --snap-beat     music tempo and beat-snapped scene timing
   --music ${MUSIC_STYLES.join('|')}
                             procedural music bed
   --musicTrack FILE         custom audio track
+  --musicVolume 0.22 --sfxVolume 0.45 --no-sfx   audio mix controls
   --logo FILE               watermark image
   --voiceover auto|edge|piper|kokoro|sapi|elevenlabs|off
                             voice backend (default: auto)
@@ -1208,9 +1257,11 @@ Render flags (create/demo/run):
   --elevenlabs-key KEY      ElevenLabs API key (or ELEVENLABS_API_KEY)
 
 Spec JSON keys: idea, audience, platform, format, lengthSec, voice, accent,
-gender, vibe, seed, theme, customTheme, background, frame, captionStyle, music,
-badge, emojis, photos, voiceover, url, cmd, steps, scenes, quality, fps,
-snapToBeat, bpm, logo, musicTrack, mp4, deterministic, displayUrl, cwd.`)
+gender, vibe, seed, theme, customTheme, accentColor, background, frame,
+captionStyle, transition, motion, grain, vignette, particles, watermark, music,
+musicVolume, sfxVolume, sfx, badge, emojis, photos, voiceover, url, cmd, steps,
+scenes, quality, fps, snapToBeat, bpm, logo, musicTrack, mp4, deterministic,
+displayUrl, cwd.`)
   closeRl()
 }
 

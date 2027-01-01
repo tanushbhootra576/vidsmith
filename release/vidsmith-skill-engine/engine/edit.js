@@ -111,7 +111,7 @@ function encodeWavPcm16(samples, sampleRate = 44100) {
   return buf
 }
 
-export const MUSIC_STYLES = ['off', 'ambient', 'beat', 'lofi', 'pulse', 'cinematic', 'chiptune', 'uplift']
+export const MUSIC_STYLES = ['off', 'ambient', 'beat', 'lofi', 'pulse', 'cinematic', 'chiptune', 'uplift', 'synthwave', 'acoustic']
 
 const midiHz = (midi) => 440 * Math.pow(2, (midi - 69) / 12)
 
@@ -392,6 +392,49 @@ export function synthesizeMusicWav({ music = 'ambient', bpm = 120, durationSec =
       addTone(tBar, barSec * 1.02, midiHz(chord.notes[0]), 0.018, { attack: 0.15, decay: 1.1, shape: 'sine' })
     }
     sceneOffsets.slice(1).forEach((off) => cutTick(off, 0.08))
+  } else if (style === 'synthwave') {
+    const barSec = beatSec * 4
+    const bars = Math.ceil(durationSec / barSec)
+    const sixteenth = beatSec / 4
+    const arp = [0, 3, 7, 10, 12, 10, 7, 3]
+    for (let bar = 0; bar < bars; bar++) {
+      const tBar = bar * barSec
+      if (tBar >= durationSec) break
+      const chord = chordAt(bar, true)
+      for (let step = 0; step < 16; step++) {
+        const t = tBar + step * sixteenth
+        if (t >= durationSec) break
+        addTone(t, sixteenth * 1.4, midiHz(chord.notes[0] + 12 + arp[step % arp.length]), 0.016, { attack: 0.004, decay: 0.08, shape: 'saw' })
+        if (step % 2 === 0) addTone(t, beatSec * 0.42, midiHz(chord.root - 24 + (step % 4 === 2 ? 7 : 0)), 0.042, { attack: 0.008, decay: 0.12, shape: 'saw' })
+        if (step % 8 === 0 || step % 8 === 4) addTone(t, 0.16, 120, 0.11, { sweepTo: 44, attack: 0.003, decay: 0.1, shape: 'sine' })
+        if (step % 8 === 4) {
+          addNoise(t, 0.12, 0.034, { attack: 0.002, decay: 0.07 })
+          addNoise(t + 0.01, 0.18, 0.022, { attack: 0.003, decay: 0.09 })
+        }
+        if (step % 2 === 1) addNoise(t, 0.018, 0.008, { attack: 0.001, decay: 0.012 })
+      }
+      addTone(tBar, barSec * 1.02, midiHz(chord.notes[0]), 0.015, { attack: 0.2, decay: 1.0, shape: 'saw', vibrato: 0.002 })
+    }
+    sceneOffsets.slice(1).forEach((off) => cutTick(off, 0.1))
+  } else if (style === 'acoustic') {
+    const barSec = beatSec * 4
+    const bars = Math.ceil(durationSec / barSec)
+    const strings = [0, 2, 1, 3, 2, 1, 3, 2]
+    for (let bar = 0; bar < bars; bar++) {
+      const tBar = bar * barSec
+      if (tBar >= durationSec) break
+      const chord = chordAt(bar, false)
+      for (let step = 0; step < 8; step++) {
+        const t = tBar + step * beatSec * 0.5
+        if (t >= durationSec) break
+        const note = chord.notes[strings[step] % chord.notes.length]
+        addTone(t, beatSec * 0.7, midiHz(note), 0.03, { attack: 0.004, decay: 0.26, shape: 'triangle', vibrato: 0.8 })
+        if (step % 2 === 0) addTone(t + 0.01, beatSec * 0.55, midiHz(note + 12), 0.012, { attack: 0.005, decay: 0.3, shape: 'sine' })
+        if (step === 0 || step === 4) addTone(t, beatSec * 1.6, midiHz(chord.root - 12), 0.038, { attack: 0.02, decay: 0.5, shape: 'sine' })
+      }
+      if (bar % 2 === 0) addNoise(tBar + beatSec * 3.5, 0.1, 0.016, { attack: 0.002, decay: 0.05 })
+    }
+    sceneOffsets.slice(1).forEach((off) => cutTick(off, 0.06))
   } else {
     // Unknown style falls back to ambient
     return synthesizeMusicWav({ music: 'ambient', bpm, durationSec, sceneOffsets, seed })
@@ -561,17 +604,21 @@ export async function editVideo({ inputVideo, srtPath, clips = [], voiceDir, cap
  * Pipes deterministic JPEG frames from `writeFrames(pushFrame)` into FFmpeg
  * and muxes optional voiceover clips with -14 LUFS mastering directly to MP4.
  */
-export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durationSec, musicWav = null, musicTrack = null, sfxWav = null, outMp4, writeFrames }) {
+export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durationSec, musicWav = null, musicTrack = null, sfxWav = null, musicVolume = 0.22, sfxVolume = 0.45, sfx = true, outMp4, writeFrames }) {
   const bin = await getFfmpegBin()
   if (!bin) {
     return { ok: false, reason: 'ffmpeg not found (install imageio-ffmpeg via pip or winget install Gyan.FFmpeg)' }
   }
 
   const tempDir = await mkdtemp(join(tmpdir(), 'vidsmith-mux-'))
+  const safeMusicVol = Number.isFinite(Number(musicVolume)) ? Math.max(0, Math.min(1.5, Number(musicVolume))) : 0.22
+  const safeSfxVol = Number.isFinite(Number(sfxVolume)) ? Math.max(0, Math.min(1.5, Number(sfxVolume))) : 0.45
   let musicInput = null
   let sfxInput = null
   try {
-    if (musicWav) {
+    if (safeMusicVol <= 0) {
+      // muted music bed
+    } else if (musicWav) {
       musicInput = join(tempDir, 'music.wav')
       await writeFile(musicInput, musicWav)
     } else if (musicTrack && typeof musicTrack === 'object' && musicTrack.b64) {
@@ -582,7 +629,7 @@ export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durati
     } else if (typeof musicTrack === 'string' && existsSync(musicTrack)) {
       musicInput = musicTrack
     }
-    if (sfxWav) {
+    if (sfx !== false && safeSfxVol > 0 && sfxWav) {
       sfxInput = join(tempDir, 'sfx.wav')
       await writeFile(sfxInput, sfxWav)
     }
@@ -621,12 +668,12 @@ export async function encodeFramesToMp4({ fps = 30, clips = [], voiceDir, durati
       const fadeDur = 0.45
       const fadeStart = dur ? Math.max(0, Number(dur) - fadeDur).toFixed(3) : '0'
       const trim = dur ? `atrim=0:${dur},` : ''
-      filterParts.push(`[${musicIdx}:a]${trim}volume=0.22,afade=t=out:st=${fadeStart}:d=${fadeDur}[music]`)
+      filterParts.push(`[${musicIdx}:a]${trim}volume=${safeMusicVol.toFixed(3)},afade=t=out:st=${fadeStart}:d=${fadeDur}[music]`)
     }
     if (sfxIdx >= 0) {
       const dur = durationSec && durationSec > 0 ? durationSec.toFixed(3) : null
       const trim = dur ? `atrim=0:${dur},` : ''
-      filterParts.push(`[${sfxIdx}:a]${trim}volume=0.45[sfx]`)
+      filterParts.push(`[${sfxIdx}:a]${trim}volume=${safeSfxVol.toFixed(3)}[sfx]`)
     }
 
     const finalInputs = []

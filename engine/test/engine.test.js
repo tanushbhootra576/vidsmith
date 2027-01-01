@@ -9,13 +9,14 @@ import {
 } from '../brain.js'
 import { analyzeClipPcm, detectOfflineNeural, mp3Duration, normalizeSpokenText, parseVttCues, realignCueText, wavDuration } from '../voice.js'
 import { auditContinuity, auditPace, evaluateOutput } from '../eval.js'
-import { inspectRepoForSpec, loadDataUri, parseArgs } from '../cli.js'
+import { applyRenderFlags, inspectRepoForSpec, loadDataUri, parseArgs } from '../cli.js'
 import { buildReviewHtml, startReviewServer } from '../review.js'
 import { CAPTURE_HIDE_CSS, captureTerminalCommands, isRejectedScreenState, resolveDemoInputValue } from '../capture.js'
 import { getCachedVoice, hashSceneKey, saveCachedVoice } from '../cache.js'
 import { LOUDNORM_FILTER, MUSIC_STYLES, hasAudioStream, synthesizeMusicWav, synthesizeSfxEventsWav } from '../edit.js'
 import { DIRECTIONS, resolveDirection } from '../direction.js'
-import { MOTION_SYSTEM, computeRevealTimes, enforceTransitionCap } from '../motion.js'
+import { MOTION_PRESETS, MOTION_PRESET_NAMES, MOTION_SYSTEM, computeRevealTimes, enforceTransitionCap } from '../motion.js'
+import { ATMOSPHERE_LEVELS, FPS_OPTIONS, TRANSITION_STYLES, normalizeFps, normalizeHexColor } from '../render.js'
 import { applyCritiqueFixes, cleanEmDashes, critiqueOutput, reviewAsStrictEditor, scoreReview } from '../critique.js'
 import { GENE_POOLS, listVariants, resolveVariant, selectDesignVariant, VARIANT_COUNT } from '../genes.js'
 import { emptyLedger, ideaMemory, loadLedger, outcomeScore, rankArms, recordOutcome, saveLedger, summarizeLedger } from '../learn.js'
@@ -245,7 +246,7 @@ test('resolveDirection maps ideas to distinct, complete and reproducible identit
 })
 
 test('synthesizeMusicWav produces distinct seeded beds per music style', () => {
-  assert.deepEqual(MUSIC_STYLES, ['off', 'ambient', 'beat', 'lofi', 'pulse', 'cinematic', 'chiptune', 'uplift'])
+  assert.deepEqual(MUSIC_STYLES, ['off', 'ambient', 'beat', 'lofi', 'pulse', 'cinematic', 'chiptune', 'uplift', 'synthwave', 'acoustic'])
   assert.equal(synthesizeMusicWav({ music: 'off', durationSec: 3 }), null)
   const seen = new Set()
   for (const style of MUSIC_STYLES.filter((s) => s !== 'off')) {
@@ -480,6 +481,58 @@ test('capture.js helpers hide overlays, supply realistic demo data, and reject b
   assert.equal(isRejectedScreenState({ text: '404 Page Not Found', hasVisualContent: true }).rejected, true)
   assert.equal(isRejectedScreenState({ text: 'Loading...', isLoadingOnly: true }).rejected, true)
   assert.equal(isRejectedScreenState({ text: 'Welcome to Vidsmith Studio dashboard', hasVisualContent: true }).rejected, false)
+})
+
+test('motion presets, fps/fps normalization, accent colors, and style helpers validate inputs', () => {
+  assert.ok(MOTION_PRESET_NAMES.length >= 6)
+  for (const name of MOTION_PRESET_NAMES) {
+    const p = MOTION_PRESETS[name]
+    assert.ok(p, `${name} preset exists`)
+    assert.equal(typeof p.energy, 'number')
+    assert.equal(typeof p.pace, 'number')
+    assert.equal(typeof p.pulse, 'number')
+    assert.equal(typeof p.camera, 'boolean')
+  }
+  assert.equal(MOTION_PRESETS.off.camera, false)
+  assert.equal(MOTION_PRESETS.off.energy, 0)
+  assert.equal(MOTION_SYSTEM.presets, MOTION_PRESETS)
+  assert.ok(MOTION_SYSTEM.version >= 3)
+  assert.ok(MOTION_SYSTEM.camera.pulseAttack > 0)
+
+  assert.deepEqual(FPS_OPTIONS, [24, 25, 30, 48, 50, 60])
+  assert.equal(normalizeFps(60), 60)
+  assert.equal(normalizeFps('24'), 24)
+  assert.equal(normalizeFps('nope', 30), 30)
+  assert.equal(normalizeFps(120, 30), 30)
+  assert.equal(normalizeHexColor('#AbC'), '#aabbcc')
+  assert.equal(normalizeHexColor('ff5a2a'), '#ff5a2a')
+  assert.equal(normalizeHexColor('red'), '')
+  assert.deepEqual(ATMOSPHERE_LEVELS, ['off', 'subtle', 'strong'])
+  for (const t of ['slide-up', 'curtain', 'stripe-wipe', 'halftone', 'iris']) assert.ok(TRANSITION_STYLES.includes(t))
+
+  const { flags } = parseArgs([
+    '--fps', '60', '--motion', 'hype', '--transition', 'curtain', '--color', '#ff5500',
+    '--grain', 'strong', '--vignette', 'off', '--no-particles', '--no-sfx',
+    '--watermark', 'ACME', '--musicVolume', '0.3', '--sfxVolume', '0.5',
+  ])
+  assert.equal(flags.fps, '60')
+  assert.equal(flags.motion, 'hype')
+  assert.equal(flags.transition, 'curtain')
+  assert.equal(flags.color, '#ff5500')
+  assert.equal(flags['no-particles'], 'true')
+  assert.equal(flags['no-sfx'], 'true')
+  const spec = applyRenderFlags({}, flags)
+  assert.equal(spec.fps, 60)
+  assert.equal(spec.motion, 'hype')
+  assert.equal(spec.transition, 'curtain')
+  assert.equal(spec.accentColor, '#ff5500')
+  assert.equal(spec.grain, 'strong')
+  assert.equal(spec.vignette, 'off')
+  assert.equal(spec.particles, false)
+  assert.equal(spec.sfx, false)
+  assert.equal(spec.watermark, 'ACME')
+  assert.equal(spec.musicVolume, 0.3)
+  assert.equal(spec.sfxVolume, 0.5)
 })
 
 test('motion.js enforces <= 2 transitions, beat reveals, and edit.js synthesizes quiet SFX', () => {

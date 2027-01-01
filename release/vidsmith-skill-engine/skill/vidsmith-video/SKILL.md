@@ -36,7 +36,7 @@ Before choosing or designing any frame, theme, background, or custom scene layou
 
 - **No AI-slop defaults:** never force a dark-mode grid + radial orange glow orb, fake macOS traffic-light dots, decorative emojis, or "AI / LIVE DEMO" capsule eyebrow pills above headlines unless the user explicitly asks for them.
 - **Vary every output:** Vidsmith resolves a full creative direction (`vibe`) from the idea (`--vibe auto`, the default): palette, typography, card/frame language, backdrop, captions, transition, music style, tempo, and voice. Two different ideas should not look or sound like the same template. Do not override the vibe with one hardcoded look; only set individual visual/audio fields when the user explicitly asks for them.
-- **Let the user decide:** honor explicit user preferences for theme, frame, background, captions, music, and voice. Otherwise leave those fields unset (or `"auto"`) so the direction chooses them. `--vibe <id>` forces a direction, `--seed` repeats a random pick, and `pitch` lists all ten directions.
+- **Let the user decide:** honor explicit user preferences for theme, frame, background, captions, music, voice, motion (`--motion`), transition (`--transition`), accent (`--color`), grain/vignette, watermark, and fps (up to 60). Otherwise leave those fields unset (or `"auto"`) so the direction chooses them. `--vibe <id>` forces a direction, `--seed` repeats a random pick, and `pitch` lists all ten directions.
 - **Restrained hierarchy:** one coherent palette per video, clear typography, generous margins, and purposeful motion only.
 
 ## 3. Ask clarifications (do not skip)
@@ -53,7 +53,7 @@ Ask in one compact batch (multiple choice where possible). If the user already s
 | 6 | Voice accent & gender? | **Auto** (from vibe) · Indian Female (`priya`/`meera`) · Indian Male (`aarav`/`vikram`) · US Female (`zara`/`emma`) · US Male (`ryan`/`kabir`) · UK Female (`hollie`) · UK Male (`oliver`) |
 | 7 | Any visual overrides? | Optional — only if asked: theme (`editorial-light`, `clean-dark`, `warm-paper`, `forest-ink`, `slate-blue`, `ink-paper`, `brutal-signal`, `midnight-phosphor`, `swiss-red`, `neon-dusk`, `warm-zine`, `deep-blueprint`, `solar-plum`, `mono-cinema`, `cobalt-cream`, `custom`, `none`) · frame (`clean`, `none`, `minimal`, `browser`, `cinema`, `brutal`, `print`, `terminal`) · layout (`default`, `split`) |
 | 8 | Background override? | Optional: `solid` · `subtle-gradient` · `paper` · `stripes` · `dots` · `scanlines` · `blueprint` · `gradient-mesh` · `vignette` · `sunburst` · `blocks` · `none` |
-| 9 | Captions, music, extras? | Optional overrides — captions: `clean` · `bold` · `neon` · `minimal` · `boxed` · `off` / music: `off` · `ambient` · `beat` · `lofi` · `pulse` · `cinematic` · `chiptune` · `uplift` |
+| 9 | Captions, music, motion, extras? | Optional overrides — captions: `clean` · `bold` · `neon` · `minimal` · `boxed` · `off` / music: `off` · `ambient` · `beat` · `lofi` · `pulse` · `cinematic` · `chiptune` · `uplift` · `synthwave` · `acoustic` / motion: `off` · `calm` · `smooth` · `steady` · `snappy` · `hype` · `wild` / transition · color · grain · vignette · watermark · fps up to 60 |
 
 ### Creative Directions (`vibe`)
 
@@ -193,7 +193,7 @@ For the look and sound, choose a `vibe` (usually `"auto"` so different projects 
 - **Make its point clear on mute:** Every cut must show a visible change (`visualType`: `"terminal"`, `"diagram"`, `"stat"`, `"compare"`, `"text-mask"`, or live app `type`/`upload`/`waitFor`/`highlight`).
 - **Put the best idea into the movement:** If a scene's only action is clicking through a static dashboard, rework it so an input visibly changes the output.
 - **Show the useful change in the first 2 seconds:** Open on the core problem, consequence, or live result—never a generic title card alone.
-- **Cut dead pauses:** Keep every scene `<= 12s` (`pace-audit` in `eval`). Transitions follow the chosen vibe (`halftone`, `flash`, `wipe`, `pan-slide`, `zoom-morph`, `shutter`, `iris`, `glitch`); override per scene with `"transition"` only when needed.
+- **Cut dead pauses:** Keep every scene `<= 12s` (`pace-audit` in `eval`). Transitions follow the chosen vibe (`halftone`, `flash`, `wipe`, `pan-slide`, `zoom-morph`, `shutter`, `iris`, `glitch`, `slide-up`, `curtain`, `stripe-wipe`, `fade`, `none`); override per scene with `"transition"` or globally with `--transition` only when needed.
 - **Extract real specifics** from the user's repo/topic before writing lines.
 - **6–14 words per scene**, spoken-word rhythm, contractions (`don't`, `it's`), active verbs.
 - **Zero AI buzzwords:** never use *"unlock"*, *"seamless"*, *"game-changer"*, *"elevate"*, *"revolutionize"*, *"supercharge"*, *"delve"*, *"unleash"*, or excessive em-dashes (`—`).

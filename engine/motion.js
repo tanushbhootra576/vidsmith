@@ -1,8 +1,21 @@
 // Vidsmith unified motion system — shared easing curves, durations, stagger rules,
 // beat/word sync helpers, and transition style cap (<= 2 transition styles per video).
 
+export const MOTION_PRESETS = {
+  off: { energy: 0, pace: 1, camera: false, pulse: 0 },
+  calm: { energy: 0.82, pace: 0.88, camera: true, pulse: 0.55 },
+  smooth: { energy: 0.95, pace: 1.02, camera: true, pulse: 0.8 },
+  steady: { energy: 1.1, pace: 1.12, camera: true, pulse: 1 },
+  snappy: { energy: 1.42, pace: 1.42, camera: true, pulse: 1.18 },
+  hype: { energy: 1.62, pace: 1.4, camera: true, pulse: 1.34 },
+  wild: { energy: 2.0, pace: 1.62, camera: true, pulse: 1.55 },
+}
+
+export const MOTION_PRESET_NAMES = ['off', 'calm', 'smooth', 'steady', 'snappy', 'hype', 'wild']
+
 export const MOTION_SYSTEM = {
-  version: 2,
+  version: 3,
+  presets: MOTION_PRESETS,
   easings: {
     enter: [0.16, 1, 0.3, 1],
     exit: [0.7, 0, 0.84, 0],
@@ -32,6 +45,8 @@ export const MOTION_SYSTEM = {
     pushScale: 0.032,
     pump: 0.0038,
     driftPx: 5,
+    settlePunch: 0.026,
+    pulseAttack: 0.07,
   },
   maxTransitionStyles: 2,
 }
@@ -132,5 +147,14 @@ function easeInOut(t){return easeCurve('standard',t);}
 function easeEmphasis(t){return easeCurve('emphasis',t);}
 function easeSnap(t){return easeCurve('snap',t);}
 function easeDrift(t){return easeCurve('drift',t);}
+function motionPreset(){
+  var k=String(CFG.motion||'').toLowerCase();
+  if(k&&MOTION.presets&&MOTION.presets[k])return MOTION.presets[k];
+  var g=String((CFG.design&&CFG.design.motionPace)||'');
+  if(g==='calm')return MOTION.presets.calm;
+  if(g==='snappy')return MOTION.presets.snappy;
+  if(g==='smooth')return MOTION.presets.smooth;
+  return MOTION.presets.steady;
+}
 `
 }
