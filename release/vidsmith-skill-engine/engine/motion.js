@@ -2,19 +2,23 @@
 // beat/word sync helpers, and transition style cap (<= 2 transition styles per video).
 
 export const MOTION_SYSTEM = {
-  version: 1,
+  version: 2,
   easings: {
     enter: [0.16, 1, 0.3, 1],
     exit: [0.7, 0, 0.84, 0],
     standard: [0.4, 0, 0.2, 1],
     emphasis: [0.34, 1.56, 0.64, 1],
+    snap: [0.22, 1, 0.36, 1],
+    drift: [0.33, 0, 0.67, 1],
   },
   durations: {
     micro: 0.18,
     enter: 0.36,
-    transition: 0.32,
+    transition: 0.42,
     zoom: 0.55,
     exit: 0.24,
+    camera: 0.9,
+    lineStagger: 0.1,
   },
   stagger: {
     bullet: 0.14,
@@ -22,6 +26,12 @@ export const MOTION_SYSTEM = {
     pill: 0.10,
     card: 0.18,
     maxStagger: 0.60,
+  },
+  camera: {
+    baseScale: 0.018,
+    pushScale: 0.032,
+    pump: 0.0038,
+    driftPx: 5,
   },
   maxTransitionStyles: 2,
 }
@@ -120,5 +130,7 @@ function easeCurve(name,t){
 function easeOut(t){return easeCurve('enter',t);}
 function easeInOut(t){return easeCurve('standard',t);}
 function easeEmphasis(t){return easeCurve('emphasis',t);}
+function easeSnap(t){return easeCurve('snap',t);}
+function easeDrift(t){return easeCurve('drift',t);}
 `
 }

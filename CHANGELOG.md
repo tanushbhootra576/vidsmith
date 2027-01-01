@@ -14,6 +14,7 @@ All notable changes to Vidsmith are documented here. The format follows [Keep a 
 - Each direction bundles a palette, display/body/mono typography, title decoration, card style, frame, backdrop, caption style, transition, music style, tempo, and default voice.
 - New renderer styles: typography-aware titles and cards, ten backdrop treatments (`paper`, `stripes`, `dots`, `scanlines`, `blueprint`, `gradient-mesh`, `vignette`, `sunburst`, `blocks`, and existing solids/gradients), six caption treatments (`clean`, `minimal`, `boxed`, `neon`, `bold`, `off`), frame overlays (`cinema`, `brutal`, `print`, `terminal`, plus existing), and scene transitions (`halftone`, `flash`, `zoom-morph`, `wipe`, `pan-slide`, `shutter`, `iris`, `glitch`).
 - Seeded procedural music styles (`ambient`, `beat`, `lofi`, `pulse`, `cinematic`, `chiptune`, `uplift`) sharing key, progression, and timbre variation between the deterministic MP4 renderer and Web Audio preview.
+- Cinematic motion layer (`engine/motion.js` v2, `engine/render.js`): continuous camera drift, push-in, settle, and beat pulse per scene; kinetic staggered title and text reveals; animated captions with sliding active-word pops; time-animated backdrops; card micro-animations (glowing stat rings and counters, pulsing diagram nodes, checklist row highlights, compare shine); incoming/outgoing transition overlays with accent edges; and a subtle atmosphere pass (vignette, drifting light, static grain).
 - CLI overrides `--theme`, `--frame`, `--background`/`--bg`, `--layout`, and `--captionStyle`/`--captions`; unresolved spec fields follow the chosen vibe and are recorded in `project.json`.
 - Webpage-first pipeline (`engine/page.js`, `cli.js page`): build a responsive landing page from an idea or capture an existing URL/HTML/repo, screenshot every section at the output aspect ratio (`page-shots/`), write `page.json`, and render a video narrated from the page's own copy. Supports `--url`, `--html`, `--page`, `--repo`, `--idea`, `--cmd`, `pageUrl`/`html` spec fields, and `mode: "webpage"`.
 - Full-bleed page-shot scenes in the renderer (`page-hero`, `page-scroll`, `page-zoom`, `page-pan`) with caption gradient, scroll/zoom/pan motion, matched page palette/fonts, and per-format section captures.
@@ -38,6 +39,7 @@ All notable changes to Vidsmith are documented here. The format follows [Keep a 
 ### Changed
 
 - Cleaned up the repository layout for open-source contributors: the product site now lives in `site/`, copy-ready specs live in `examples/`, architecture docs live in `docs/`, and maintenance scripts live in `scripts/` (including `npm run sync` for release mirrors). Root-level package, contribution, security, conduct, changelog, and license files stay at the repository root.
+- Richer deterministic audio and live sound design: scene-cut risers, whooshes, and impacts, extra percussion and arp/hi-hat layers per music style, and fuller reveal/CTA chimes while keeping every style seeded and bit-deterministic.
 - Rewrote the README with a structured quick start, usage recipes, CLI/spec reference, project map, self-improving design guide, and contributor workflow.
 
 ## [1.1.0] - 2026-12-29

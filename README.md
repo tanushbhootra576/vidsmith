@@ -82,6 +82,7 @@ No required API keys. No cloud upload. Everything runs locally on your machine.
 - **Repo, app, or webpage first** — shallow-clone a public repo, point at a live URL, or let Vidsmith build a landing page and film that actual page.
 - **Real capture, not mockups** — launch a dev server or clone a repo, then record the real UI with Playwright or run real terminal commands.
 - **Frame-stepped deterministic renderer** — every frame is composed at exact integer timing; no dropped frames or screen-recorder jitter.
+- **Cinematic motion and polish** — camera drift, push-in, and beat pulse per scene, kinetic title and caption reveals, beat-reactive cards, accent-edged transitions, animated backdrops, and atmospheric vignette and grain.
 - **Ten creative directions, picked per idea** — each video gets its own palette, typography, card/frame language, backdrop, captions, transition, music style, tempo, and default voice.
 - **Five rich visual card types** — `terminal`, `diagram`, `stat`, `compare`, and `text-mask` for videos that do not need a screen recording.
 - **Seven storytelling modes** — `launch`, `feature`, `hackathon`, `walkthrough`, `tutorial`, `short`, and `webpage`, each with its own scene structure and pacing.
